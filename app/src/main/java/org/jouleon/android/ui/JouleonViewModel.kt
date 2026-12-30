@@ -72,30 +72,52 @@ class JouleonViewModel : ViewModel() {
             }
         }
         viewModelScope.launch(Dispatchers.Default) {
-            nanoParser.initialize()
+            runCatching { nanoParser.initialize() }
         }
         viewModelScope.launch(Dispatchers.Default) {
-            val ver = if (JouleonNative.isLoaded) JouleonNative.version() else "jouleon-core (native unavailable)"
-            _uiState.update { it.copy(coreVersion = ver) }
-            // Boot directly into a live RC low-pass simulated by jouleon-core.
-            if (JouleonNative.isLoaded) {
-                applyVoiceCommand(
-                    VoiceCommand.LoadTemplate("rc_lowpass", paramA = 1_000.0),
-                    engineLabel = "BOOT",
-                )
+            try {
+                val ver = if (JouleonNative.isLoaded) {
+                    JouleonNative.version()
+                } else {
+                    "jouleon-core (native unavailable)"
+                }
+                _uiState.update { it.copy(coreVersion = ver) }
+                // Boot directly into a live RC low-pass simulated by jouleon-core.
+                if (JouleonNative.isLoaded) {
+                    applyVoiceCommand(
+                        VoiceCommand.LoadTemplate("rc_lowpass", paramA = 1_000.0),
+                        engineLabel = "BOOT",
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isSimulating = false,
+                        feedbackMessage = "Startup error: ${t.message ?: t::class.simpleName}",
+                    )
+                }
             }
         }
     }
 
     fun onTranscriptReceived(transcript: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isProcessingVoice = true) }
-            val currentCircuit = _uiState.value.circuit
-            val parsed = withContext(Dispatchers.Default) {
-                nanoParser.parse(transcript, currentCircuit)
+            try {
+                _uiState.update { it.copy(isProcessingVoice = true) }
+                val currentCircuit = _uiState.value.circuit
+                val parsed = withContext(Dispatchers.Default) {
+                    nanoParser.parse(transcript, currentCircuit)
+                }
+                _uiState.update { it.copy(isProcessingVoice = false) }
+                applyVoiceCommand(parsed.command, parsed.engine)
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isProcessingVoice = false,
+                        feedbackMessage = "Voice error: ${t.message ?: t::class.simpleName}",
+                    )
+                }
             }
-            _uiState.update { it.copy(isProcessingVoice = false) }
-            applyVoiceCommand(parsed.command, parsed.engine)
         }
     }
 

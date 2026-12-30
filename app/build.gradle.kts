@@ -13,8 +13,8 @@ android {
         applicationId = "org.jouleon.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -49,6 +49,15 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+
+    testOptions {
+        unitTests.all { test ->
+            val hostRustLibDir = rootProject.file("rust/jouleon-android-core/target/debug")
+            if (hostRustLibDir.exists()) {
+                test.systemProperty("java.library.path", hostRustLibDir.absolutePath)
+            }
         }
     }
 }

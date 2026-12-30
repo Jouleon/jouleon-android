@@ -1,0 +1,78 @@
+package org.jouleon.android
+
+import org.jouleon.android.bridge.AnalysisKind
+import org.jouleon.android.bridge.JouleonNative
+import org.jouleon.android.bridge.SimulationRequest
+import org.jouleon.android.bridge.TemplateRequest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * End-to-end JNI integration tests exercising the exact Kotlin <-> Rust `jouleon-core` JSON
+ * serialization contract across all templates and analysis modes (DC, Transient, AC).
+ */
+class JouleonJniIntegrationTest {
+
+    @Test
+    fun nativeLibraryLoadsAndReportsVersion() {
+        assertTrue(
+            "Host libjouleon_android_core.so must load in unit tests (run cargo build first)",
+            JouleonNative.isLoaded,
+        )
+        assertTrue(JouleonNative.version().contains("jouleon-core"))
+    }
+
+    @Test
+    fun allTemplatesRoundTripAndSimulateThroughRealJni() {
+        val templates = listOf(
+            TemplateRequest("rc_lowpass", paramA = 1_000.0),
+            TemplateRequest("rc_highpass", paramA = 1_000.0),
+            TemplateRequest("rlc_step", paramA = 5_000.0),
+            TemplateRequest("rlc_bandpass", paramA = 10_000.0),
+            TemplateRequest("buck_converter", paramA = 24.0, paramB = 12.0, fSw = 50_000.0),
+            TemplateRequest("half_wave_rectifier", paramA = 50.0),
+            TemplateRequest("voltage_divider", paramA = 12.0, paramB = 0.25),
+            TemplateRequest("inverting_opamp", paramA = 5.0),
+        )
+
+        for (req in templates) {
+            val tpl = JouleonNative.buildTemplate(req)
+            assertTrue("Template ${req.template} failed: ${tpl.error}", tpl.ok)
+            val circuit = requireNotNull(tpl.circuit)
+
+            val report = JouleonNative.validate(circuit)
+            assertTrue("Validation failed for ${req.template}: ${report.errors}", report.valid)
+
+            val analysis = when (tpl.suggestedMode) {
+                "ac" -> AnalysisKind.Ac()
+                "dc" -> AnalysisKind.Dc
+                else -> AnalysisKind.Transient(tStop = tpl.suggestedTStop ?: 1e-3)
+            }
+            val sim = JouleonNative.simulate(SimulationRequest(circuit, analysis))
+            assertTrue("Simulation failed for ${req.template}: ${sim.error}", sim.ok)
+        }
+    }
+
+    @Test
+    fun rcLowPassAcAndTransientMatchPhysicsOverJni() {
+        val tpl = JouleonNative.buildTemplate(TemplateRequest("rc_lowpass", paramA = 1_000.0))
+        val circuit = requireNotNull(tpl.circuit)
+
+        val tr = JouleonNative.simulate(
+            SimulationRequest(circuit, AnalysisKind.Transient(tStop = 1e-3)),
+        )
+        assertTrue(tr.ok)
+        val vOut = tr.transient!!.nodeVoltages.first { it.target == "OUT" }
+        assertTrue("RC step output should approach 5V, got ${vOut.max}", vOut.max > 4.9)
+
+        val ac = JouleonNative.simulate(
+            SimulationRequest(circuit, AnalysisKind.Ac(fStart = 10.0, fStop = 100_000.0, points = 201)),
+        )
+        assertTrue(ac.ok)
+        val bode = ac.ac!!.nodeBode.first { it.target == "OUT" }
+        assertNotNull(bode.fMinus3DbHz)
+        assertEquals(1_000.0, bode.fMinus3DbHz!!, 25.0)
+    }
+}

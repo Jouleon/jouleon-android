@@ -131,7 +131,7 @@ fn default_r_off() -> f64 {
 
 /// Time-domain source waveform in SI units (V or A; times in s; frequency in Hz; phase in rad).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum SourceWaveform {
     /// Constant value (V or A).
     Dc { value: f64 },
@@ -177,7 +177,7 @@ pub struct SimulationRequest {
 
 /// Analysis mode for [`SimulationRequest`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum AnalysisKind {
     /// DC operating point at t = 0 s.
     Dc,

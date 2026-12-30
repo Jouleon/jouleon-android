@@ -11,8 +11,8 @@ step "cargo fmt --check"
 step "cargo clippy --all-targets -D warnings"
 (cd "$ROOT/rust/jouleon-android-core" && cargo clippy --all-targets -- -D warnings)
 
-step "cargo test"
-(cd "$ROOT/rust/jouleon-android-core" && cargo test)
+step "cargo test & host JNI library build"
+(cd "$ROOT/rust/jouleon-android-core" && cargo test && cargo build)
 
 step "build Android native .so libraries"
 bash "$ROOT/scripts/build-rust.sh"
