@@ -1,0 +1,309 @@
+//! Slim JNI bridge exposing `jouleon-core` circuit simulation to Android.
+//!
+//! Physics lives exclusively inside `jouleon-core`; this crate only translates JSON payloads
+//! between Kotlin and `jouleon-core` and decimates waveforms for mobile rendering.
+
+pub mod model;
+pub mod sim;
+pub mod templates;
+
+use jni::objects::{JClass, JString};
+use jni::sys::jstring;
+use jni::JNIEnv;
+
+use crate::model::{
+    CircuitSpec, SimulationRequest, SimulationResponse, TemplateRequest, TemplateResponse,
+};
+
+/// Executes a DC, transient, or AC simulation request given as JSON and returns a JSON response.
+pub fn simulate_json(request_json: &str) -> String {
+    let req: SimulationRequest = match serde_json::from_str(request_json) {
+        Ok(r) => r,
+        Err(e) => {
+            let err = SimulationResponse {
+                ok: false,
+                error: Some(format!("invalid simulation request JSON: {e}")),
+                dc: None,
+                transient: None,
+                ac: None,
+                diagnostics: None,
+            };
+            return serde_json::to_string(&err)
+                .unwrap_or_else(|_| r#"{"ok":false,"error":"serialization failed"}"#.to_string());
+        }
+    };
+    let resp = sim::run_simulation(&req);
+    serde_json::to_string(&resp)
+        .unwrap_or_else(|_| r#"{"ok":false,"error":"serialization failed"}"#.to_string())
+}
+
+/// Validates a circuit JSON payload and returns a JSON [`model::ValidationReport`].
+pub fn validate_json(circuit_json: &str) -> String {
+    let spec: CircuitSpec = match serde_json::from_str(circuit_json) {
+        Ok(s) => s,
+        Err(e) => {
+            let report = model::ValidationReport {
+                valid: false,
+                nets: Vec::new(),
+                has_ground: false,
+                has_switched: false,
+                errors: vec![format!("invalid circuit JSON: {e}")],
+                warnings: Vec::new(),
+            };
+            return serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string());
+        }
+    };
+    let report = sim::validate_circuit(&spec);
+    serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Builds a parametric circuit template from a JSON [`TemplateRequest`].
+pub fn build_template_json(request_json: &str) -> String {
+    let req: TemplateRequest = match serde_json::from_str(request_json) {
+        Ok(r) => r,
+        Err(e) => {
+            let resp = TemplateResponse {
+                ok: false,
+                error: Some(format!("invalid template request JSON: {e}")),
+                circuit: None,
+                suggested_t_stop: None,
+                suggested_mode: None,
+            };
+            return serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string());
+        }
+    };
+    let resp = templates::build_template(&req);
+    serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Returns the version string of the native bridge and pinned `jouleon-core`.
+pub fn bridge_version() -> String {
+    format!(
+        "jouleon-android-core {} (jouleon-core 5.0.1)",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn jstring_to_rust(env: &mut JNIEnv, input: JString) -> Result<String, String> {
+    env.get_string(&input)
+        .map(|s| s.into())
+        .map_err(|e| format!("JNI string read error: {e}"))
+}
+
+fn rust_to_jstring(env: &JNIEnv, text: &str) -> jstring {
+    match env.new_string(text) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// JNI entry point: `org.jouleon.android.bridge.JouleonNative.simulateJson(String)`.
+#[no_mangle]
+pub extern "system" fn Java_org_jouleon_android_bridge_JouleonNative_simulateJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    request_json: JString,
+) -> jstring {
+    let out = match jstring_to_rust(&mut env, request_json) {
+        Ok(json) => simulate_json(&json),
+        Err(e) => serde_json::to_string(&SimulationResponse {
+            ok: false,
+            error: Some(e),
+            dc: None,
+            transient: None,
+            ac: None,
+            diagnostics: None,
+        })
+        .unwrap_or_default(),
+    };
+    rust_to_jstring(&env, &out)
+}
+
+/// JNI entry point: `org.jouleon.android.bridge.JouleonNative.validateJson(String)`.
+#[no_mangle]
+pub extern "system" fn Java_org_jouleon_android_bridge_JouleonNative_validateJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    circuit_json: JString,
+) -> jstring {
+    let out = match jstring_to_rust(&mut env, circuit_json) {
+        Ok(json) => validate_json(&json),
+        Err(e) => format!(
+            r#"{{"valid":false,"nets":[],"has_ground":false,"has_switched":false,"errors":["{e}"],"warnings":[]}}"#
+        ),
+    };
+    rust_to_jstring(&env, &out)
+}
+
+/// JNI entry point: `org.jouleon.android.bridge.JouleonNative.buildTemplateJson(String)`.
+#[no_mangle]
+pub extern "system" fn Java_org_jouleon_android_bridge_JouleonNative_buildTemplateJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    request_json: JString,
+) -> jstring {
+    let out = match jstring_to_rust(&mut env, request_json) {
+        Ok(json) => build_template_json(&json),
+        Err(e) => format!(r#"{{"ok":false,"error":"{e}"}}"#),
+    };
+    rust_to_jstring(&env, &out)
+}
+
+/// JNI entry point: `org.jouleon.android.bridge.JouleonNative.version()`.
+#[no_mangle]
+pub extern "system" fn Java_org_jouleon_android_bridge_JouleonNative_version(
+    env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    rust_to_jstring(&env, &bridge_version())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AnalysisKind, TemplateRequest};
+
+    /// Independent analytical verification: first-order RC step response
+    /// v_out(t) = V_step * (1 - exp(-t / (R * C))).
+    #[test]
+    fn rc_lowpass_transient_matches_closed_form() {
+        let tpl = templates::build_template(&TemplateRequest {
+            template: "rc_lowpass".into(),
+            param_a: Some(1_000.0),
+            param_b: None,
+            f_sw: None,
+        });
+        assert!(tpl.ok);
+        let circuit = tpl.circuit.unwrap();
+        let tau = 1.0 / (2.0 * std::f64::consts::PI * 1_000.0);
+        let t_stop = 3.0 * tau;
+
+        let req = SimulationRequest {
+            circuit,
+            analysis: AnalysisKind::Transient {
+                t_stop,
+                max_points: 600,
+                use_dc_initial: false,
+            },
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "unexpected error: {:?}", resp.error);
+        let tr = resp.transient.unwrap();
+        let out = tr.node_voltages.iter().find(|s| s.target == "OUT").unwrap();
+
+        let t_end = *out.times.last().unwrap();
+        let v_end = *out.values.last().unwrap();
+        let expected = 5.0 * (1.0 - (-t_end / tau).exp());
+        assert!(
+            (v_end - expected).abs() < 1e-2,
+            "v_end={v_end} V vs analytical {expected} V"
+        );
+    }
+
+    /// Independent analytical verification: RC low-pass AC magnitude at f_c is -3.0103 dB
+    /// and phase is -45 deg.
+    #[test]
+    fn rc_lowpass_ac_bode_matches_closed_form() {
+        let tpl = templates::build_template(&TemplateRequest {
+            template: "rc_lowpass".into(),
+            param_a: Some(1_000.0),
+            param_b: None,
+            f_sw: None,
+        });
+        let req = SimulationRequest {
+            circuit: tpl.circuit.unwrap(),
+            analysis: AnalysisKind::Ac {
+                source: Some("V1".into()),
+                f_start: 10.0,
+                f_stop: 100_000.0,
+                points: 201,
+            },
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "unexpected error: {:?}", resp.error);
+        let ac = resp.ac.unwrap();
+        let out = ac.node_bode.iter().find(|b| b.target == "OUT").unwrap();
+        // Index 100 of 201 log-spaced points from 10 Hz to 100 kHz is exactly 1000 Hz.
+        let idx = 100;
+        assert!((ac.frequencies[idx] - 1_000.0).abs() < 1e-6);
+        let expected_db = -10.0 * 2.0_f64.log10(); // -3.0103 dB
+        assert!(
+            (out.mag_db[idx] - expected_db).abs() < 1e-4,
+            "mag_db={} vs {expected_db}",
+            out.mag_db[idx]
+        );
+        assert!(
+            (out.phase_deg[idx] - (-45.0)).abs() < 1e-4,
+            "phase_deg={} vs -45",
+            out.phase_deg[idx]
+        );
+    }
+
+    /// Independent analytical verification: DC voltage divider V_out = V_in * R2 / (R1 + R2).
+    #[test]
+    fn voltage_divider_dc_matches_closed_form() {
+        let tpl = templates::build_template(&TemplateRequest {
+            template: "voltage_divider".into(),
+            param_a: Some(12.0),
+            param_b: Some(0.25),
+            f_sw: None,
+        });
+        let req = SimulationRequest {
+            circuit: tpl.circuit.unwrap(),
+            analysis: AnalysisKind::Dc,
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "unexpected error: {:?}", resp.error);
+        let dc = resp.dc.unwrap();
+        let v_out = dc
+            .node_voltages
+            .iter()
+            .find(|n| n.name == "OUT")
+            .unwrap()
+            .value;
+        assert!((v_out - 3.0).abs() < 1e-9, "v_out={v_out} V vs 3.0 V");
+    }
+
+    /// Independent check: asynchronous buck converter template settles near D * V_in minus diode drop.
+    #[test]
+    fn buck_converter_switching_transient_runs_cleanly() {
+        let tpl = templates::build_template(&TemplateRequest {
+            template: "buck_converter".into(),
+            param_a: Some(24.0),
+            param_b: Some(12.0),
+            f_sw: Some(50_000.0),
+        });
+        let req = SimulationRequest {
+            circuit: tpl.circuit.unwrap(),
+            analysis: AnalysisKind::Transient {
+                t_stop: 2e-3,
+                max_points: 500,
+                use_dc_initial: false,
+            },
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "buck error: {:?}", resp.error);
+        let tr = resp.transient.unwrap();
+        let out = tr.node_voltages.iter().find(|s| s.target == "OUT").unwrap();
+        let v_final = *out.values.last().unwrap();
+        assert!(
+            v_final > 9.0 && v_final < 13.0,
+            "unexpected buck output voltage: {v_final} V"
+        );
+        assert!(resp.diagnostics.unwrap().events > 10);
+    }
+
+    /// Missing ground is caught cleanly without panicking.
+    #[test]
+    fn missing_ground_returns_validation_error() {
+        let json = r#"{
+            "name": "No GND",
+            "components": [
+                {"id":"R1","kind":{"type":"resistor","r":1000.0},"node_a":"A","node_b":"B"}
+            ]
+        }"#;
+        let report: model::ValidationReport = serde_json::from_str(&validate_json(json)).unwrap();
+        assert!(!report.valid);
+        assert!(!report.has_ground);
+    }
+}

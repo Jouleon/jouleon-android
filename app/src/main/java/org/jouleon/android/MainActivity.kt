@@ -1,0 +1,111 @@
+package org.jouleon.android
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.ImageDecoder
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import org.jouleon.android.ui.JouleonViewModel
+import org.jouleon.android.ui.MainScreen
+import org.jouleon.android.ui.theme.JouleonCyberTheme
+import org.jouleon.android.voice.VoiceRecognizerController
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: JouleonViewModel by viewModels()
+    private lateinit var voiceController: VoiceRecognizerController
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            voiceController.startListening()
+        }
+    }
+
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            val bitmap = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val src = ImageDecoder.createSource(contentResolver, uri)
+                    ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                        decoder.isMutableRequired = false
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaStore.Images.Media.getBitmap(contentResolver, uri)
+                }
+            }.getOrNull()
+            if (bitmap != null) {
+                viewModel.onPhotoSelected(bitmap)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        voiceController = VoiceRecognizerController(this) { transcript ->
+            viewModel.onTranscriptReceived(transcript)
+        }
+
+        setContent {
+            val uiState by viewModel.uiState.collectAsState()
+            val speechState by voiceController.state.collectAsState()
+
+            JouleonCyberTheme {
+                MainScreen(
+                    uiState = uiState,
+                    speechState = speechState,
+                    onVoiceOrbClick = {
+                        if (speechState.isListening) {
+                            voiceController.stopListening()
+                        } else {
+                            requestMicAndListen()
+                        }
+                    },
+                    onPhotoImportClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onUndoClick = { viewModel.onUndo() },
+                    onQuickVoicePhrase = { phrase -> viewModel.onTranscriptReceived(phrase) },
+                    onProbeSelected = { target -> viewModel.onProbeSelected(target) },
+                    onToggleTrace = { label -> viewModel.onToggleTrace(label) },
+                    onViewportChange = { mode -> viewModel.onViewportToggle(mode) },
+                    onDismissPhotoDialog = { viewModel.dismissPhotoDialog() },
+                )
+            }
+        }
+    }
+
+    private fun requestMicAndListen() {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            voiceController.startListening()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    override fun onDestroy() {
+        voiceController.release()
+        super.onDestroy()
+    }
+}

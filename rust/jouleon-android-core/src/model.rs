@@ -1,0 +1,392 @@
+//! JSON data contract between the Android Kotlin layer and `jouleon-core`.
+//!
+//! All physical quantities use strict SI units: V, A, W, Ω, H, F, s, Hz, rad.
+
+use serde::{Deserialize, Serialize};
+
+/// Complete editable circuit specification sent from Android to `jouleon-core`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CircuitSpec {
+    /// Human-readable title of the circuit.
+    pub name: String,
+    /// Ordered list of circuit components.
+    pub components: Vec<ComponentSpec>,
+}
+
+/// One component in the schematic/netlist.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComponentSpec {
+    /// Unique identifier such as `"R1"`, `"C1"`, `"V1"`, `"Q1"`.
+    pub id: String,
+    /// Component kind and SI parameters.
+    pub kind: ComponentKind,
+    /// First terminal net name (e.g. `"IN"`, `"GND"`, `"N1"`, `"OUT"`).
+    /// `"GND"`, `"0"`, and `"GROUND"` (case-insensitive) map to [`jouleon_core::circuit::NodeId::GROUND`].
+    pub node_a: String,
+    /// Second terminal net name.
+    pub node_b: String,
+    /// Optional non-inverting control/input net (used by [`ComponentKind::OpAmp`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_c: Option<String>,
+    /// Optional inverting control/input net (used by [`ComponentKind::OpAmp`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_d: Option<String>,
+}
+
+/// Supported component kinds, mapped directly to [`jouleon_core::circuit::ElementKind`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ComponentKind {
+    /// Linear resistor with resistance `r` in Ω (> 0).
+    Resistor { r: f64 },
+    /// Linear capacitor with capacitance `c` in F (> 0) and initial voltage `v0` in V.
+    Capacitor {
+        c: f64,
+        #[serde(default)]
+        v0: f64,
+    },
+    /// Linear inductor with inductance `l` in H (> 0) and initial current `i0` in A.
+    Inductor {
+        l: f64,
+        #[serde(default)]
+        i0: f64,
+    },
+    /// Independent voltage source (V).
+    VoltageSource { waveform: SourceWaveform },
+    /// Independent current source (A).
+    CurrentSource { waveform: SourceWaveform },
+    /// Piecewise-linear diode from anode (`node_a`) to cathode (`node_b`).
+    Diode {
+        /// Forward threshold voltage in V (default 0.7 V).
+        #[serde(default = "default_vf0")]
+        v_f0: f64,
+        /// On-state slope resistance in Ω (default 0.05 Ω).
+        #[serde(default = "default_r_on")]
+        r_on: f64,
+        /// Off-state resistance in Ω (default 1e6 Ω).
+        #[serde(default = "default_r_off")]
+        r_off: f64,
+    },
+    /// PWM-controlled switch between `node_a` and `node_b`.
+    Switch {
+        /// Switching frequency in Hz (> 0).
+        f_sw: f64,
+        /// Duty cycle in (0, 1).
+        duty: f64,
+        /// On-state resistance in Ω (default 0.05 Ω).
+        #[serde(default = "default_r_on")]
+        r_on: f64,
+        /// Off-state resistance in Ω (default 1e6 Ω).
+        #[serde(default = "default_r_off")]
+        r_off: f64,
+        /// Whether the gate signal is inverted (low-side complementary switch).
+        #[serde(default)]
+        complementary: bool,
+    },
+    /// MOSFET (switch + antiparallel body diode) from drain (`node_a`) to source (`node_b`).
+    Mosfet {
+        /// Switching frequency in Hz (> 0).
+        f_sw: f64,
+        /// Duty cycle in (0, 1).
+        duty: f64,
+        /// Channel on-state resistance in Ω (default 0.05 Ω).
+        #[serde(default = "default_r_on")]
+        r_on: f64,
+        /// Off-state resistance in Ω (default 1e6 Ω).
+        #[serde(default = "default_r_off")]
+        r_off: f64,
+        /// Body diode threshold voltage in V (default 0.7 V).
+        #[serde(default = "default_vf0")]
+        body_v_f0: f64,
+        /// Whether the gate signal is inverted.
+        #[serde(default)]
+        complementary: bool,
+    },
+    /// Operational amplifier: output `node_a`, reference `node_b`, non-inverting `node_c`,
+    /// inverting `node_d`. Ideal when `gain_ol` and `gbw` are omitted; single-pole otherwise.
+    OpAmp {
+        /// DC open-loop gain (dimensionless, V/V).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gain_ol: Option<f64>,
+        /// Gain-bandwidth product in Hz.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gbw: Option<f64>,
+        /// Output resistance in Ω (default 0 Ω).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r_out: Option<f64>,
+    },
+}
+
+fn default_vf0() -> f64 {
+    0.7
+}
+
+fn default_r_on() -> f64 {
+    0.05
+}
+
+fn default_r_off() -> f64 {
+    1e6
+}
+
+/// Time-domain source waveform in SI units (V or A; times in s; frequency in Hz; phase in rad).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SourceWaveform {
+    /// Constant value (V or A).
+    Dc { value: f64 },
+    /// Step from `v0` to `v1` at `t0` (s).
+    Step {
+        v0: f64,
+        v1: f64,
+        #[serde(default)]
+        t0: f64,
+    },
+    /// Rectangular pulse train (PWM).
+    Pulse {
+        v_low: f64,
+        v_high: f64,
+        #[serde(default)]
+        delay: f64,
+        /// Pulse width in s.
+        width: f64,
+        /// Period in s.
+        period: f64,
+    },
+    /// Sinusoid `offset + amplitude * sin(2*pi*f*t + phase)`.
+    Sine {
+        #[serde(default)]
+        offset: f64,
+        amplitude: f64,
+        /// Frequency in Hz.
+        f: f64,
+        /// Phase in rad.
+        #[serde(default)]
+        phase: f64,
+    },
+}
+
+/// Request payload sent to [`crate::simulate_json`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SimulationRequest {
+    /// Circuit to simulate.
+    pub circuit: CircuitSpec,
+    /// Analysis mode and parameters.
+    pub analysis: AnalysisKind,
+}
+
+/// Analysis mode for [`SimulationRequest`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum AnalysisKind {
+    /// DC operating point at t = 0 s.
+    Dc,
+    /// Time-domain transient analysis from t = 0 to `t_stop` (s).
+    Transient {
+        /// Stop time in s (> 0).
+        t_stop: f64,
+        /// Maximum decimated plot points per trace (default 600).
+        #[serde(default = "default_max_points")]
+        max_points: usize,
+        /// Start from DC operating point instead of element initial conditions (default false).
+        #[serde(default)]
+        use_dc_initial: bool,
+    },
+    /// Small-signal AC frequency sweep (Bode plot) on linear circuits.
+    Ac {
+        /// Name of the exciting independent voltage or current source (optional: defaults to first source).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+        /// Start frequency in Hz (> 0, default 10 Hz).
+        #[serde(default = "default_f_start")]
+        f_start: f64,
+        /// Stop frequency in Hz (> f_start, default 1e6 Hz).
+        #[serde(default = "default_f_stop")]
+        f_stop: f64,
+        /// Total logarithmically spaced points (default 200).
+        #[serde(default = "default_ac_points")]
+        points: usize,
+    },
+}
+
+fn default_max_points() -> usize {
+    600
+}
+
+fn default_f_start() -> f64 {
+    10.0
+}
+
+fn default_f_stop() -> f64 {
+    1e6
+}
+
+fn default_ac_points() -> usize {
+    200
+}
+
+/// Response returned by [`crate::simulate_json`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SimulationResponse {
+    /// True when the simulation succeeded.
+    pub ok: bool,
+    /// Error message from `jouleon-core` or netlist validation when `ok == false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// DC operating point result (present for `Dc` mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dc: Option<DcOutput>,
+    /// Transient waveforms (present for `Transient` mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transient: Option<TransientOutput>,
+    /// AC frequency sweep result (present for `Ac` mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac: Option<AcOutput>,
+    /// Solver diagnostics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<SimulationDiagnostics>,
+}
+
+/// DC operating point values in SI units.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DcOutput {
+    /// Node voltages in V keyed by node name.
+    pub node_voltages: Vec<NamedScalar>,
+    /// Branch currents in A keyed by element id.
+    pub branch_currents: Vec<NamedScalar>,
+}
+
+/// Named scalar measurement (e.g. DC voltage in V or current in A).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedScalar {
+    /// Node or element name.
+    pub name: String,
+    /// Value in SI units (`unit`).
+    pub value: f64,
+    /// SI unit string (`"V"` or `"A"`).
+    pub unit: String,
+}
+
+/// Transient waveform bundle, decimated with `jouleon-core`'s M4 min/max decimator.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TransientOutput {
+    /// Node voltage traces (V).
+    pub node_voltages: Vec<SignalSeries>,
+    /// Element current traces (A).
+    pub element_currents: Vec<SignalSeries>,
+    /// Duration of the simulation in s.
+    pub t_stop: f64,
+}
+
+/// One time-domain signal trace ready for interactive plotting.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignalSeries {
+    /// Display name (e.g. `"V(OUT)"` or `"I(L1)"`).
+    pub label: String,
+    /// Raw node or element identifier.
+    pub target: String,
+    /// SI unit (`"V"` or `"A"`).
+    pub unit: String,
+    /// Decimated sample times in s.
+    pub times: Vec<f64>,
+    /// Decimated sample values in `unit`.
+    pub values: Vec<f64>,
+    /// Minimum sample value across the full un-decimated waveform in `unit`.
+    pub min: f64,
+    /// Maximum sample value across the full un-decimated waveform in `unit`.
+    pub max: f64,
+    /// Time-weighted mean value across the full waveform in `unit`.
+    pub mean: f64,
+    /// Time-weighted RMS value across the full waveform in `unit`.
+    pub rms: f64,
+}
+
+/// AC frequency sweep output (Bode magnitude in dB and phase in degrees).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcOutput {
+    /// Frequencies in Hz.
+    pub frequencies: Vec<f64>,
+    /// Exciting source name.
+    pub source: String,
+    /// Node voltage Bode responses.
+    pub node_bode: Vec<BodeSeries>,
+}
+
+/// Bode trace for one circuit node.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BodeSeries {
+    /// Display label (e.g. `"V(OUT)"`).
+    pub label: String,
+    /// Node name.
+    pub target: String,
+    /// Magnitude in dB (`20 * log10(|V|)`).
+    pub mag_db: Vec<f64>,
+    /// Phase in degrees (`-180 .. +180`).
+    pub phase_deg: Vec<f64>,
+    /// Approximate -3 dB cutoff frequency in Hz relative to peak magnitude, if crossed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f_minus_3db_hz: Option<f64>,
+}
+
+/// Solver diagnostic counters from `jouleon-core`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SimulationDiagnostics {
+    /// Name of the `jouleon-core` solver path used.
+    pub solver: String,
+    /// Number of accepted time steps or frequency points.
+    pub steps: usize,
+    /// Number of switching events detected (0 for linear runs).
+    pub events: usize,
+    /// MNA matrix dimension (nodes + branch currents).
+    pub matrix_dim: usize,
+}
+
+/// Validation result for a circuit specification before simulation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ValidationReport {
+    /// True when the netlist is valid and ready for `jouleon-core`.
+    pub valid: bool,
+    /// All non-ground net names found in the circuit.
+    pub nets: Vec<String>,
+    /// True when a ground connection (`GND` / `0`) exists.
+    pub has_ground: bool,
+    /// True when switching elements (switch, diode, MOSFET) are present.
+    pub has_switched: bool,
+    /// Blocking errors that prevent simulation.
+    pub errors: Vec<String>,
+    /// Non-blocking hints for the user.
+    pub warnings: Vec<String>,
+}
+
+/// Request payload for [`crate::build_template_json`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TemplateRequest {
+    /// Template key: `"rc_lowpass"`, `"rc_highpass"`, `"rlc_bandpass"`, `"rlc_step"`,
+    /// `"buck_converter"`, `"half_wave_rectifier"`, `"voltage_divider"`, `"inverting_opamp"`.
+    pub template: String,
+    /// Optional primary parameter in SI units (e.g. cutoff frequency in Hz, or input voltage in V).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param_a: Option<f64>,
+    /// Optional secondary parameter in SI units (e.g. output voltage in V or gain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param_b: Option<f64>,
+    /// Optional switching frequency in Hz (for buck converter).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f_sw: Option<f64>,
+}
+
+/// Response from [`crate::build_template_json`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TemplateResponse {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<CircuitSpec>,
+    /// Recommended default transient stop time in s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_t_stop: Option<f64>,
+    /// Recommended default analysis mode (`"transient"` or `"ac"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_mode: Option<String>,
+}

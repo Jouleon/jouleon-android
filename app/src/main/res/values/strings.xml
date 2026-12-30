@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Jouleon Pulse</string>
+    <string name="mic_permission_needed">Microphone permission is required for voice control.</string>
+    <string name="voice_tap_to_speak">Tap orb to speak a circuit command</string>
+    <string name="voice_listening">Listening…</string>
+    <string name="voice_thinking">Gemini Nano parsing…</string>
+    <string name="photo_import_title">Photo schematic import</string>
+    <string name="photo_import_soon">Experimental on-device photo import uses Gemini Nano multimodal vision to draft parts from a sketch.</string>
+</resources>

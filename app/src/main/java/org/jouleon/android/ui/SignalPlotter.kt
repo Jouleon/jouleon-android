@@ -1,0 +1,632 @@
+package org.jouleon.android.ui
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.jouleon.android.bridge.AcOutput
+import org.jouleon.android.bridge.DcOutput
+import org.jouleon.android.bridge.SiFormat
+import org.jouleon.android.bridge.SignalSeries
+import org.jouleon.android.bridge.SimulationResponse
+import org.jouleon.android.bridge.TransientOutput
+import org.jouleon.android.ui.theme.CyberPalette
+import kotlin.math.abs
+import kotlin.math.log10
+
+/**
+ * Futuristic cyber-oscilloscope and Bode signal plotter displaying results computed by `jouleon-core`.
+ */
+@Composable
+fun SignalPlotter(
+    simulation: SimulationResponse?,
+    enabledTraces: Set<String>,
+    onToggleTrace: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .background(CyberPalette.PanelSurface)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        when {
+            simulation == null -> EmptyPlotPlaceholder("AWAITING JOULEON-CORE SIMULATION")
+            !simulation.ok -> EmptyPlotPlaceholder(
+                message = "SOLVER ERROR: ${simulation.error ?: "unknown"}",
+                isError = true,
+            )
+            simulation.transient != null -> TransientOscilloscope(
+                output = simulation.transient,
+                enabledTraces = enabledTraces,
+                onToggleTrace = onToggleTrace,
+                diagnosticsTag = simulation.diagnostics?.let {
+                    "${it.steps} STEPS · ${it.events} EV"
+                }.orEmpty(),
+            )
+            simulation.ac != null -> AcBodePlotter(
+                output = simulation.ac,
+                enabledTraces = enabledTraces,
+                onToggleTrace = onToggleTrace,
+            )
+            simulation.dc != null -> DcTelemetryBoard(output = simulation.dc)
+            else -> EmptyPlotPlaceholder("NO WAVEFORM DATA")
+        }
+    }
+}
+
+@Composable
+private fun EmptyPlotPlaceholder(message: String, isError: Boolean = false) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CyberPalette.VoidBg, RoundedCornerShape(10.dp))
+            .border(
+                1.dp,
+                if (isError) CyberPalette.ErrorRed.copy(alpha = 0.6f) else CyberPalette.BorderGlow,
+                RoundedCornerShape(10.dp),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = message,
+            color = if (isError) CyberPalette.ErrorRed else CyberPalette.TextSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.TransientOscilloscope(
+    output: TransientOutput,
+    enabledTraces: Set<String>,
+    onToggleTrace: (String) -> Unit,
+    diagnosticsTag: String,
+) {
+    val allSeries = remember(output) { output.nodeVoltages + output.elementCurrents }
+    val activeSeries = remember(allSeries, enabledTraces) {
+        val selected = allSeries.filter { it.label in enabledTraces || it.target in enabledTraces }
+        selected.ifEmpty { output.nodeVoltages.take(2).ifEmpty { allSeries.take(2) } }
+    }
+
+    var cursorFrac by remember(output) { mutableStateOf<Float?>(null) }
+
+    // Header bar: trace selector pills + solver badge
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "SCOPE",
+            color = CyberPalette.NeonCyan,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 10.sp,
+        )
+        allSeries.forEachIndexed { idx, s ->
+            val color = CyberPalette.TraceColors[idx % CyberPalette.TraceColors.size]
+            val active = activeSeries.any { it.label == s.label }
+            TracePill(
+                label = s.label,
+                color = color,
+                active = active,
+                onClick = { onToggleTrace(s.label) },
+            )
+        }
+        if (diagnosticsTag.isNotEmpty()) {
+            Spacer(Modifier.size(4.dp))
+            Text(
+                text = diagnosticsTag,
+                color = CyberPalette.TextMuted,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 10.sp,
+            )
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+
+    // Oscilloscope Canvas with touch crosshair
+    val axisPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = CyberPalette.TextSecondary.toArgb()
+            textSize = 24f
+            typeface = Typeface.MONOSPACE
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(CyberPalette.VoidBg)
+            .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp)),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(output) {
+                    detectTapGestures { offset ->
+                        cursorFrac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+                .pointerInput(output) {
+                    detectDragGestures(
+                        onDragEnd = {},
+                        onDrag = { change, _ ->
+                            cursorFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        },
+                    )
+                },
+        ) {
+            val leftPad = 68f
+            val rightPad = 14f
+            val topPad = 18f
+            val bottomPad = 32f
+            val plotW = (size.width - leftPad - rightPad).coerceAtLeast(10f)
+            val plotH = (size.height - topPad - bottomPad).coerceAtLeast(10f)
+
+            drawScopeGrid(leftPad, topPad, plotW, plotH)
+
+            val tMax = output.tStop.coerceAtLeast(1e-12)
+            var yMin = activeSeries.minOfOrNull { it.min } ?: -1.0
+            var yMax = activeSeries.maxOfOrNull { it.max } ?: 1.0
+            val span = yMax - yMin
+            if (span < 1e-9) {
+                yMin -= 1.0
+                yMax += 1.0
+            } else {
+                yMin -= span * 0.1
+                yMax += span * 0.1
+            }
+
+            // Y axis labels
+            val unit = activeSeries.firstOrNull()?.unit ?: "V"
+            axisPaint.textAlign = Paint.Align.RIGHT
+            for (i in 0..4) {
+                val frac = i / 4f
+                val v = yMax - frac * (yMax - yMin)
+                val y = topPad + frac * plotH
+                drawContext.canvas.nativeCanvas.drawText(
+                    SiFormat.format(v, unit, 1),
+                    leftPad - 8f,
+                    y + 7f,
+                    axisPaint,
+                )
+            }
+            // X axis time ticks
+            axisPaint.textAlign = Paint.Align.CENTER
+            for (i in 0..4) {
+                val frac = i / 4f
+                val t = frac * tMax
+                val x = leftPad + frac * plotW
+                drawContext.canvas.nativeCanvas.drawText(
+                    SiFormat.format(t, "s", 1),
+                    x,
+                    topPad + plotH + 24f,
+                    axisPaint,
+                )
+            }
+
+            // Zero reference line if visible
+            if (yMin < 0.0 && yMax > 0.0) {
+                val y0 = topPad + ((yMax - 0.0) / (yMax - yMin)).toFloat() * plotH
+                drawLine(
+                    color = CyberPalette.GridMajor,
+                    start = Offset(leftPad, y0),
+                    end = Offset(leftPad + plotW, y0),
+                    strokeWidth = 1.6f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+                )
+            }
+
+            // Draw glowing traces
+            activeSeries.forEach { series ->
+                val colorIdx = allSeries.indexOfFirst { it.label == series.label }.coerceAtLeast(0)
+                val color = CyberPalette.TraceColors[colorIdx % CyberPalette.TraceColors.size]
+                drawWaveformSeries(series, color, tMax, yMin, yMax, leftPad, topPad, plotW, plotH)
+            }
+
+            // Interactive touch crosshair
+            cursorFrac?.let { cf ->
+                val cx = leftPad + ((cf * size.width - leftPad) / plotW).coerceIn(0f, 1f) * plotW
+                drawLine(
+                    color = Color.White.copy(alpha = 0.6f),
+                    start = Offset(cx, topPad),
+                    end = Offset(cx, topPad + plotH),
+                    strokeWidth = 1.5f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
+                )
+                val tCursor = ((cx - leftPad) / plotW).toDouble() * tMax
+                activeSeries.forEach { series ->
+                    val colorIdx = allSeries.indexOfFirst { it.label == series.label }.coerceAtLeast(0)
+                    val color = CyberPalette.TraceColors[colorIdx % CyberPalette.TraceColors.size]
+                    val v = sampleAt(series, tCursor)
+                    val cy = topPad + ((yMax - v) / (yMax - yMin)).toFloat().coerceIn(0f, 1f) * plotH
+                    drawCircle(color.copy(alpha = 0.35f), radius = 10f, center = Offset(cx, cy))
+                    drawCircle(color, radius = 4.5f, center = Offset(cx, cy))
+                }
+            }
+        }
+
+        // Cursor HUD readout pill
+        val tCursor = cursorFrac?.let { it.toDouble() * output.tStop }
+        if (tCursor != null && activeSeries.isNotEmpty()) {
+            val readout = buildString {
+                append("t=")
+                append(SiFormat.format(tCursor, "s", 2))
+                activeSeries.take(2).forEach { s ->
+                    append(" · ")
+                    append(s.label)
+                    append("=")
+                    append(SiFormat.format(sampleAt(s, tCursor), s.unit, 2))
+                }
+            }
+            Text(
+                text = readout,
+                color = CyberPalette.NeonCyan,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .background(CyberPalette.PanelElevated.copy(alpha = 0.9f), RoundedCornerShape(6.dp))
+                    .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+
+    // Compact live telemetry footer for primary trace (RMS / Min / Max from jouleon-core)
+    activeSeries.firstOrNull()?.let { primary ->
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            TelemetryMini("MIN", SiFormat.format(primary.min, primary.unit, 2))
+            TelemetryMini("MAX", SiFormat.format(primary.max, primary.unit, 2))
+            TelemetryMini("MEAN", SiFormat.format(primary.mean, primary.unit, 2))
+            TelemetryMini("RMS", SiFormat.format(primary.rms, primary.unit, 2))
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.AcBodePlotter(
+    output: AcOutput,
+    enabledTraces: Set<String>,
+    onToggleTrace: (String) -> Unit,
+) {
+    val active = remember(output, enabledTraces) {
+        val sel = output.nodeBode.filter { it.label in enabledTraces || it.target in enabledTraces }
+        sel.ifEmpty {
+            output.nodeBode.filter { it.target == "OUT" }.ifEmpty { output.nodeBode.take(2) }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("BODE", color = CyberPalette.PlasmaAmber, style = MaterialTheme.typography.labelMedium, fontSize = 10.sp)
+        output.nodeBode.forEachIndexed { idx, b ->
+            val color = CyberPalette.TraceColors[idx % CyberPalette.TraceColors.size]
+            TracePill(
+                label = b.label,
+                color = color,
+                active = active.any { it.label == b.label },
+                onClick = { onToggleTrace(b.label) },
+            )
+        }
+        active.firstOrNull()?.fMinus3DbHz?.let { fc ->
+            Text(
+                text = "f-3dB ≈ ${SiFormat.format(fc, "Hz", 1)}",
+                color = CyberPalette.MatrixEmerald,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 10.sp,
+            )
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+
+    val axisPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = CyberPalette.TextSecondary.toArgb()
+            textSize = 22f
+            typeface = Typeface.MONOSPACE
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(CyberPalette.VoidBg)
+            .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp)),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val freqs = output.frequencies
+            if (freqs.size < 2) return@Canvas
+            val logMin = log10(freqs.first().coerceAtLeast(1e-6))
+            val logMax = log10(freqs.last().coerceAtLeast(freqs.first() * 1.1))
+            val logSpan = (logMax - logMin).coerceAtLeast(1e-6)
+
+            val leftPad = 68f
+            val rightPad = 14f
+            val topPad = 16f
+            val bottomPad = 28f
+            val plotW = (size.width - leftPad - rightPad).coerceAtLeast(10f)
+            val totalH = (size.height - topPad - bottomPad).coerceAtLeast(20f)
+            val magH = totalH * 0.56f
+            val gap = 14f
+            val phaseTop = topPad + magH + gap
+            val phaseH = (totalH - magH - gap).coerceAtLeast(10f)
+
+            drawScopeGrid(leftPad, topPad, plotW, magH)
+            drawScopeGrid(leftPad, phaseTop, plotW, phaseH)
+
+            val dbMax = (active.flatMap { it.magDb }.maxOrNull() ?: 0.0).coerceAtLeast(0.0) + 6.0
+            val dbMin = (active.flatMap { it.magDb }.minOrNull() ?: -40.0).coerceAtLeast(-80.0) - 6.0
+            val dbSpan = (dbMax - dbMin).coerceAtLeast(10.0)
+
+            axisPaint.textAlign = Paint.Align.RIGHT
+            drawContext.canvas.nativeCanvas.drawText("${dbMax.toInt()}dB", leftPad - 6f, topPad + 12f, axisPaint)
+            drawContext.canvas.nativeCanvas.drawText("${dbMin.toInt()}dB", leftPad - 6f, topPad + magH, axisPaint)
+            drawContext.canvas.nativeCanvas.drawText("+90°", leftPad - 6f, phaseTop + 12f, axisPaint)
+            drawContext.canvas.nativeCanvas.drawText("-180°", leftPad - 6f, phaseTop + phaseH, axisPaint)
+
+            // Frequency tick labels
+            axisPaint.textAlign = Paint.Align.CENTER
+            for (i in 0..4) {
+                val frac = i / 4.0
+                val f = Math.pow(10.0, logMin + frac * logSpan)
+                val x = leftPad + (frac * plotW).toFloat()
+                drawContext.canvas.nativeCanvas.drawText(
+                    SiFormat.format(f, "Hz", 0),
+                    x,
+                    size.height - 6f,
+                    axisPaint,
+                )
+            }
+
+            active.forEach { bode ->
+                val idx = output.nodeBode.indexOfFirst { it.label == bode.label }.coerceAtLeast(0)
+                val color = CyberPalette.TraceColors[idx % CyberPalette.TraceColors.size]
+                val magPath = Path()
+                val phasePath = Path()
+                freqs.forEachIndexed { k, f ->
+                    val x = leftPad + (((log10(f.coerceAtLeast(1e-6)) - logMin) / logSpan).toFloat()) * plotW
+                    val yMag = topPad + ((dbMax - bode.magDb[k].coerceIn(dbMin, dbMax)) / dbSpan).toFloat() * magH
+                    val yPhase = phaseTop + ((180.0 - bode.phaseDeg[k].coerceIn(-180.0, 180.0)) / 360.0).toFloat() * phaseH
+                    if (k == 0) {
+                        magPath.moveTo(x, yMag)
+                        phasePath.moveTo(x, yPhase)
+                    } else {
+                        magPath.lineTo(x, yMag)
+                        phasePath.lineTo(x, yPhase)
+                    }
+                }
+                drawPath(magPath, color.copy(alpha = 0.28f), style = Stroke(width = 7f, cap = StrokeCap.Round))
+                drawPath(magPath, color, style = Stroke(width = 2.6f, cap = StrokeCap.Round))
+                drawPath(phasePath, color.copy(alpha = 0.75f), style = Stroke(width = 2.0f, cap = StrokeCap.Round))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DcTelemetryBoard(output: DcOutput) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CyberPalette.VoidBg, RoundedCornerShape(10.dp))
+            .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "DC OPERATING POINT // JOULEON-CORE",
+            color = CyberPalette.MatrixEmerald,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            output.nodeVoltages.forEach { n ->
+                DcMetricCard(title = "V(${n.name})", value = SiFormat.format(n.value, n.unit, 3), accent = CyberPalette.NeonCyan)
+            }
+            output.branchCurrents.forEach { b ->
+                DcMetricCard(title = "I(${b.name})", value = SiFormat.format(b.value, b.unit, 3), accent = CyberPalette.PlasmaAmber)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DcMetricCard(title: String, value: String, accent: Color) {
+    Column(
+        modifier = Modifier
+            .background(CyberPalette.PanelElevated, RoundedCornerShape(8.dp))
+            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(title, color = CyberPalette.TextSecondary, style = MaterialTheme.typography.labelMedium, fontSize = 10.sp)
+        Text(value, color = accent, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun TracePill(
+    label: String,
+    color: Color,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) color.copy(alpha = 0.16f) else CyberPalette.PanelElevated)
+            .border(1.dp, if (active) color else CyberPalette.BorderGlow, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (active) color else CyberPalette.TextMuted),
+        )
+        Text(
+            text = label,
+            color = if (active) color else CyberPalette.TextSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 10.sp,
+        )
+    }
+}
+
+@Composable
+private fun TelemetryMini(label: String, value: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = CyberPalette.TextMuted, style = MaterialTheme.typography.labelMedium, fontSize = 10.sp)
+        Text(value, color = CyberPalette.TextPrimary, style = MaterialTheme.typography.labelMedium, fontSize = 10.sp)
+    }
+}
+
+private fun DrawScope.drawScopeGrid(left: Float, top: Float, w: Float, h: Float) {
+    for (i in 0..8) {
+        val x = left + w * (i / 8f)
+        drawLine(CyberPalette.GridLine, Offset(x, top), Offset(x, top + h), strokeWidth = 1f)
+    }
+    for (i in 0..4) {
+        val y = top + h * (i / 4f)
+        drawLine(CyberPalette.GridLine, Offset(left, y), Offset(left + w, y), strokeWidth = 1f)
+    }
+}
+
+private fun DrawScope.drawWaveformSeries(
+    series: SignalSeries,
+    color: Color,
+    tMax: Double,
+    yMin: Double,
+    yMax: Double,
+    leftPad: Float,
+    topPad: Float,
+    plotW: Float,
+    plotH: Float,
+) {
+    val n = minOf(series.times.size, series.values.size)
+    if (n < 2) return
+    val ySpan = (yMax - yMin).coerceAtLeast(1e-12)
+
+    val linePath = Path()
+    val fillPath = Path()
+    for (i in 0 until n) {
+        val x = leftPad + (series.times[i] / tMax).toFloat().coerceIn(0f, 1f) * plotW
+        val y = topPad + ((yMax - series.values[i]) / ySpan).toFloat().coerceIn(0f, 1f) * plotH
+        if (i == 0) {
+            linePath.moveTo(x, y)
+            fillPath.moveTo(x, topPad + plotH)
+            fillPath.lineTo(x, y)
+        } else {
+            linePath.lineTo(x, y)
+            fillPath.lineTo(x, y)
+        }
+    }
+    val lastX = leftPad + (series.times[n - 1] / tMax).toFloat().coerceIn(0f, 1f) * plotW
+    fillPath.lineTo(lastX, topPad + plotH)
+    fillPath.close()
+
+    drawPath(
+        path = fillPath,
+        brush = Brush.verticalGradient(
+            colors = listOf(color.copy(alpha = 0.16f), Color.Transparent),
+            startY = topPad,
+            endY = topPad + plotH,
+        ),
+    )
+    // Neon outer glow
+    drawPath(
+        path = linePath,
+        color = color.copy(alpha = 0.28f),
+        style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+    // Sharp core trace
+    drawPath(
+        path = linePath,
+        color = color,
+        style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+}
+
+private fun sampleAt(series: SignalSeries, t: Double): Double {
+    val n = minOf(series.times.size, series.values.size)
+    if (n == 0) return 0.0
+    var bestIdx = 0
+    var bestDist = abs(series.times[0] - t)
+    for (i in 1 until n) {
+        val d = abs(series.times[i] - t)
+        if (d < bestDist) {
+            bestDist = d
+            bestIdx = i
+        }
+    }
+    return series.values[bestIdx]
+}

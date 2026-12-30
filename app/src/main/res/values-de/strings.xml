@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Jouleon Pulse</string>
+    <string name="mic_permission_needed">Mikrofon-Berechtigung wird für die Sprachsteuerung benötigt.</string>
+    <string name="voice_tap_to_speak">Orb tippen für Sprachbefehl</string>
+    <string name="voice_listening">Höre zu…</string>
+    <string name="voice_thinking">Gemini Nano analysiert…</string>
+    <string name="photo_import_title">Foto-Schema-Import</string>
+    <string name="photo_import_soon">Experimenteller lokaler Foto-Import nutzt Gemini Nano Vision, um Bauteile aus einer Skizze zu erkennen.</string>
+</resources>

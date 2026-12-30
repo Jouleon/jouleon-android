@@ -1,0 +1,238 @@
+package org.jouleon.android.bridge
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * Strict SI-unit circuit & simulation DTOs mirroring `rust/jouleon-android-core/src/model.rs`.
+ * No physics is computed in Kotlin.
+ */
+@Serializable
+data class CircuitSpec(
+    val name: String,
+    val components: List<ComponentSpec>,
+)
+
+@Serializable
+data class ComponentSpec(
+    val id: String,
+    val kind: ComponentKind,
+    @SerialName("node_a") val nodeA: String,
+    @SerialName("node_b") val nodeB: String,
+    @SerialName("node_c") val nodeC: String? = null,
+    @SerialName("node_d") val nodeD: String? = null,
+)
+
+@Serializable
+sealed class ComponentKind {
+    @Serializable
+    @SerialName("resistor")
+    data class Resistor(val r: Double) : ComponentKind()
+
+    @Serializable
+    @SerialName("capacitor")
+    data class Capacitor(val c: Double, val v0: Double = 0.0) : ComponentKind()
+
+    @Serializable
+    @SerialName("inductor")
+    data class Inductor(val l: Double, val i0: Double = 0.0) : ComponentKind()
+
+    @Serializable
+    @SerialName("voltage_source")
+    data class VoltageSource(val waveform: SourceWaveform) : ComponentKind()
+
+    @Serializable
+    @SerialName("current_source")
+    data class CurrentSource(val waveform: SourceWaveform) : ComponentKind()
+
+    @Serializable
+    @SerialName("diode")
+    data class Diode(
+        @SerialName("v_f0") val vF0: Double = 0.7,
+        @SerialName("r_on") val rOn: Double = 0.05,
+        @SerialName("r_off") val rOff: Double = 1e6,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("switch")
+    data class Switch(
+        @SerialName("f_sw") val fSw: Double,
+        val duty: Double,
+        @SerialName("r_on") val rOn: Double = 0.05,
+        @SerialName("r_off") val rOff: Double = 1e6,
+        val complementary: Boolean = false,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("mosfet")
+    data class Mosfet(
+        @SerialName("f_sw") val fSw: Double,
+        val duty: Double,
+        @SerialName("r_on") val rOn: Double = 0.05,
+        @SerialName("r_off") val rOff: Double = 1e6,
+        @SerialName("body_v_f0") val bodyVF0: Double = 0.7,
+        val complementary: Boolean = false,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("op_amp")
+    data class OpAmp(
+        @SerialName("gain_ol") val gainOl: Double? = null,
+        val gbw: Double? = null,
+        @SerialName("r_out") val rOut: Double? = null,
+    ) : ComponentKind()
+}
+
+@Serializable
+sealed class SourceWaveform {
+    @Serializable
+    @SerialName("dc")
+    data class Dc(val value: Double) : SourceWaveform()
+
+    @Serializable
+    @SerialName("step")
+    data class Step(val v0: Double, val v1: Double, val t0: Double = 0.0) : SourceWaveform()
+
+    @Serializable
+    @SerialName("pulse")
+    data class Pulse(
+        @SerialName("v_low") val vLow: Double,
+        @SerialName("v_high") val vHigh: Double,
+        val delay: Double = 0.0,
+        val width: Double,
+        val period: Double,
+    ) : SourceWaveform()
+
+    @Serializable
+    @SerialName("sine")
+    data class Sine(
+        val offset: Double = 0.0,
+        val amplitude: Double,
+        val f: Double,
+        val phase: Double = 0.0,
+    ) : SourceWaveform()
+}
+
+@Serializable
+data class SimulationRequest(
+    val circuit: CircuitSpec,
+    val analysis: AnalysisKind,
+)
+
+@Serializable
+sealed class AnalysisKind {
+    @Serializable
+    @SerialName("dc")
+    data object Dc : AnalysisKind()
+
+    @Serializable
+    @SerialName("transient")
+    data class Transient(
+        @SerialName("t_stop") val tStop: Double,
+        @SerialName("max_points") val maxPoints: Int = 600,
+        @SerialName("use_dc_initial") val useDcInitial: Boolean = false,
+    ) : AnalysisKind()
+
+    @Serializable
+    @SerialName("ac")
+    data class Ac(
+        val source: String? = null,
+        @SerialName("f_start") val fStart: Double = 10.0,
+        @SerialName("f_stop") val fStop: Double = 1e6,
+        val points: Int = 200,
+    ) : AnalysisKind()
+}
+
+@Serializable
+data class SimulationResponse(
+    val ok: Boolean,
+    val error: String? = null,
+    val dc: DcOutput? = null,
+    val transient: TransientOutput? = null,
+    val ac: AcOutput? = null,
+    val diagnostics: SimulationDiagnostics? = null,
+)
+
+@Serializable
+data class DcOutput(
+    @SerialName("node_voltages") val nodeVoltages: List<NamedScalar>,
+    @SerialName("branch_currents") val branchCurrents: List<NamedScalar>,
+)
+
+@Serializable
+data class NamedScalar(
+    val name: String,
+    val value: Double,
+    val unit: String,
+)
+
+@Serializable
+data class TransientOutput(
+    @SerialName("node_voltages") val nodeVoltages: List<SignalSeries>,
+    @SerialName("element_currents") val elementCurrents: List<SignalSeries>,
+    @SerialName("t_stop") val tStop: Double,
+)
+
+@Serializable
+data class SignalSeries(
+    val label: String,
+    val target: String,
+    val unit: String,
+    val times: List<Double>,
+    val values: List<Double>,
+    val min: Double,
+    val max: Double,
+    val mean: Double,
+    val rms: Double,
+)
+
+@Serializable
+data class AcOutput(
+    val frequencies: List<Double>,
+    val source: String,
+    @SerialName("node_bode") val nodeBode: List<BodeSeries>,
+)
+
+@Serializable
+data class BodeSeries(
+    val label: String,
+    val target: String,
+    @SerialName("mag_db") val magDb: List<Double>,
+    @SerialName("phase_deg") val phaseDeg: List<Double>,
+    @SerialName("f_minus_3db_hz") val fMinus3DbHz: Double? = null,
+)
+
+@Serializable
+data class SimulationDiagnostics(
+    val solver: String,
+    val steps: Int,
+    val events: Int,
+    @SerialName("matrix_dim") val matrixDim: Int,
+)
+
+@Serializable
+data class ValidationReport(
+    val valid: Boolean,
+    val nets: List<String>,
+    @SerialName("has_ground") val hasGround: Boolean,
+    @SerialName("has_switched") val hasSwitched: Boolean,
+    val errors: List<String>,
+    val warnings: List<String>,
+)
+
+@Serializable
+data class TemplateRequest(
+    val template: String,
+    @SerialName("param_a") val paramA: Double? = null,
+    @SerialName("param_b") val paramB: Double? = null,
+    @SerialName("f_sw") val fSw: Double? = null,
+)
+
+@Serializable
+data class TemplateResponse(
+    val ok: Boolean,
+    val error: String? = null,
+    val circuit: CircuitSpec? = null,
+    @SerialName("suggested_t_stop") val suggestedTStop: Double? = null,
+    @SerialName("suggested_mode") val suggestedMode: String? = null,
+)
