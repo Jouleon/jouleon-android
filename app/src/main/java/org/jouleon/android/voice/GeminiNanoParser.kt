@@ -105,8 +105,12 @@ class GeminiNanoParser {
             return ParsedVoiceResult(ruleFirst, "RULES")
         }
 
-        // Fast-path unambiguous control words without waking the NPU.
-        if (ruleFirst is VoiceCommand.Undo ||
+        // Fast-path unambiguous deterministic commands & templates without waking the NPU.
+        // Prevents Gemini Nano from overriding exact matches (e.g. "Thermisches Netz" -> thermal_rc)
+        // with a different template such as buck_thermal.
+        if (ruleFirst is VoiceCommand.LoadTemplate ||
+            ruleFirst is VoiceCommand.RunSimulation ||
+            ruleFirst is VoiceCommand.Undo ||
             ruleFirst is VoiceCommand.Clear ||
             ruleFirst is VoiceCommand.SwitchView ||
             ruleFirst is VoiceCommand.ShowHelp ||
@@ -144,7 +148,7 @@ class GeminiNanoParser {
         model = null
     }
 
-    private fun buildCompactPrompt(transcript: String, circuit: CircuitSpec): String {
+    internal fun buildCompactPrompt(transcript: String, circuit: CircuitSpec): String {
         val parts = circuit.components.joinToString(",") { it.id }
         val nets = circuit.components
             .flatMap { listOfNotNull(it.nodeA, it.nodeB, it.nodeC, it.nodeD) }
@@ -153,7 +157,8 @@ class GeminiNanoParser {
         return """
 Return ONLY one JSON object for the circuit command (SI units: Ω,F,H,V,A,W,s,Hz,K/W,J/K,°C).
 Actions:
-- {"action":"load_template","template":"rc_lowpass|rc_highpass|rlc_step|rlc_bandpass|buck_converter|buck_thermal|buck_regulated|half_wave_rectifier|voltage_divider|inverting_opamp","param_a":number,"param_b":number}
+- {"action":"load_template","template":"rc_lowpass|rc_highpass|rlc_step|rlc_bandpass|buck_converter|buck_thermal|buck_regulated|thermal_rc|half_wave_rectifier|voltage_divider|inverting_opamp","param_a":number,"param_b":number}
+  (Note: thermal_rc = standalone pure thermal network without electrical parts; buck_thermal = electrical buck converter with heatsink)
 - {"action":"add_component","kind":"resistor|capacitor|inductor|voltage_source|current_source|diode|switch|mosfet|thermal_resistor|thermal_capacitor|thermal_ambient|device_heat|fixed_temperature|heat_source|pi_controller","id":"R2","value":1000,"node_a":"OUT","node_b":"GND","target":"Q1"}
 - {"action":"set_value","id":"R1","value":10000}
 - {"action":"remove_component","id":"R2"}
