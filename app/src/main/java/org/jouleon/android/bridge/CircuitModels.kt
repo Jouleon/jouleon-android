@@ -86,6 +86,27 @@ sealed class ComponentKind {
         val gbw: Double? = null,
         @SerialName("r_out") val rOut: Double? = null,
     ) : ComponentKind()
+
+    @Serializable
+    @SerialName("thermal_resistor")
+    data class ThermalResistor(
+        @SerialName("r_th") val rTh: Double,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("thermal_capacitor")
+    data class ThermalCapacitor(
+        @SerialName("c_th") val cTh: Double,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("thermal_ambient")
+    data class ThermalAmbient(
+        @SerialName("t_amb_c") val tAmbC: Double,
+    ) : ComponentKind()
+
+    fun isThermal(): Boolean =
+        this is ThermalResistor || this is ThermalCapacitor || this is ThermalAmbient
 }
 
 @Serializable
@@ -184,6 +205,9 @@ data class TransientOutput(
 data class SemiconductorLossOutput(
     @SerialName("window_s") val windowS: Double,
     @SerialName("t_j_c") val tJC: Double,
+    val coupled: Boolean = false,
+    @SerialName("t_ambient_c") val tAmbientC: Double? = null,
+    val warning: String? = null,
     @SerialName("total_w") val totalW: Double,
     @SerialName("p_sources_w") val pSourcesW: Double,
     @SerialName("p_dissipated_w") val pDissipatedW: Double,
@@ -197,6 +221,7 @@ data class DeviceLossEntry(
     @SerialName("conduction_w") val conductionW: Double,
     @SerialName("switching_w") val switchingW: Double,
     @SerialName("total_w") val totalW: Double,
+    @SerialName("t_j_c") val tJC: Double = 25.0,
 )
 
 @Serializable

@@ -49,12 +49,15 @@ data class SchematicScene(
  * collide), and routes feedback branches cleanly above the main signal rail.
  */
 object SchematicLayout {
-    private const val COL_STEP = 210f
-    private const val PARALLEL_SHUNT_OFFSET = 92f
-    private const val TOP_RAIL_Y = 170f
-    private const val GROUND_RAIL_Y = 390f
-    private const val FEEDBACK_STEP_Y = 78f
-    private const val MARGIN_X = 110f
+    private const val COL_STEP = 164f
+    private const val PARALLEL_SHUNT_OFFSET = 82f
+    private const val TOP_RAIL_Y = 152f
+    private const val GROUND_RAIL_Y = 344f
+    private const val FEEDBACK_STEP_Y = 72f
+    private const val MARGIN_LEFT = 86f
+    private const val MARGIN_RIGHT = 136f
+    private const val THERMAL_ROW_STEP_Y = 98f
+    private const val THERMAL_COL_STEP = 154f
 
     fun layout(circuit: CircuitSpec): SchematicScene {
         if (circuit.components.isEmpty()) {
@@ -63,15 +66,18 @@ object SchematicLayout {
                 wires = emptyList(),
                 junctions = emptyList(),
                 badges = emptyList(),
-                width = 640f,
-                height = 480f,
+                width = 520f,
+                height = 380f,
             )
         }
 
-        val orderedNets = orderNonGroundNets(circuit)
+        val electrical = circuit.components.filterNot { it.kind.isThermal() }
+        val thermal = circuit.components.filter { it.kind.isThermal() }
+
+        val orderedNets = orderNonGroundNets(electrical)
         val netColumnX = mutableMapOf<String, Float>()
         orderedNets.forEachIndexed { idx, net ->
-            netColumnX[net] = MARGIN_X + idx * COL_STEP
+            netColumnX[net] = MARGIN_LEFT + idx * COL_STEP
         }
 
         val placed = mutableListOf<PlacedComponent>()
@@ -85,7 +91,7 @@ object SchematicLayout {
             netPins.getOrPut(net) { mutableListOf() }.add(pt)
         }
 
-        for (comp in circuit.components) {
+        for (comp in electrical) {
             val a = normalizeNet(comp.nodeA)
             val b = normalizeNet(comp.nodeB)
 
@@ -95,7 +101,7 @@ object SchematicLayout {
             when {
                 isShuntA || isShuntB -> {
                     val hotNet = if (isShuntA) a else b
-                    val baseX = netColumnX[hotNet] ?: MARGIN_X
+                    val baseX = netColumnX[hotNet] ?: MARGIN_LEFT
                     val shuntIndex = shuntCountByNet[hotNet] ?: 0
                     shuntCountByNet[hotNet] = shuntIndex + 1
 
@@ -117,8 +123,8 @@ object SchematicLayout {
                 }
 
                 a != "GND" && b != "GND" -> {
-                    val xA = netColumnX[a] ?: MARGIN_X
-                    val xB = netColumnX[b] ?: (MARGIN_X + COL_STEP)
+                    val xA = netColumnX[a] ?: MARGIN_LEFT
+                    val xB = netColumnX[b] ?: (MARGIN_LEFT + COL_STEP)
                     val pairKey = if (xA <= xB) a to b else b to a
                     val lane = seriesLaneByPair[pairKey] ?: 0
                     seriesLaneByPair[pairKey] = lane + 1
@@ -146,7 +152,7 @@ object SchematicLayout {
 
                 else -> {
                     // Degenerate GND-to-GND fallback.
-                    val x = MARGIN_X
+                    val x = MARGIN_LEFT
                     val p1 = GridPoint(x, GROUND_RAIL_Y - 40f)
                     val p2 = GridPoint(x + 80f, GROUND_RAIL_Y - 40f)
                     placed += PlacedComponent(
@@ -162,7 +168,7 @@ object SchematicLayout {
             }
         }
 
-        // Route orthogonal Manhattan buses connecting all pins of each net.
+        // Route orthogonal Manhattan buses connecting all pins of each electrical net.
         val junctions = mutableListOf<GridPoint>()
         val badges = mutableListOf<NetBadge>()
 
@@ -192,7 +198,6 @@ object SchematicLayout {
                 val anchor = GridPoint(anchorX, TOP_RAIL_Y)
                 val distinct = pts.distinctBy { "${it.x.toInt()}_${it.y.toInt()}" }
 
-                // Connect horizontal spread along TOP_RAIL_Y first, then vertical risers.
                 val sameRail = distinct.filter { kotlin.math.abs(it.y - TOP_RAIL_Y) < 1f }
                 if (sameRail.size >= 2) {
                     val minX = sameRail.minOf { it.x }
@@ -214,12 +219,60 @@ object SchematicLayout {
             }
         }
 
-        val maxX = max(
-            640f,
-            (placed.flatMap { listOf(it.pinA.x, it.pinB.x) }.maxOrNull() ?: 500f) + MARGIN_X,
-        )
-        val minY = (placed.flatMap { listOf(it.pinA.y, it.pinB.y) }.minOrNull() ?: TOP_RAIL_Y) - 70f
-        val yShift = if (minY < 60f) (60f - minY) else 0f
+        // Lay out thermal network components in a dedicated compact horizontal strip below GND
+        // so adding R_th / C_th / T_amb never widens the electrical schematic in portrait mode.
+        var bottomY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 72f else TOP_RAIL_Y
+        if (thermal.isNotEmpty()) {
+            val baseThermalY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 112f else TOP_RAIL_Y + 40f
+            val maxPerRow = 3
+            val thermalPins = mutableMapOf<String, MutableList<GridPoint>>()
+            thermal.forEachIndexed { idx, comp ->
+                val row = idx / maxPerRow
+                val col = idx % maxPerRow
+                val x0 = MARGIN_LEFT + col * THERMAL_COL_STEP
+                val x1 = x0 + THERMAL_COL_STEP - 28f
+                val y = baseThermalY + row * THERMAL_ROW_STEP_Y
+                val pinA = GridPoint(x0, y)
+                val pinB = GridPoint(x1, y)
+                placed += PlacedComponent(
+                    spec = comp,
+                    pinA = pinA,
+                    pinB = pinB,
+                    center = GridPoint((x0 + x1) * 0.5f, y),
+                    orientation = Orientation.HORIZONTAL,
+                )
+                val na = normalizeNet(comp.nodeA)
+                val nb = normalizeNet(comp.nodeB)
+                thermalPins.getOrPut(na) { mutableListOf() }.add(pinA)
+                thermalPins.getOrPut(nb) { mutableListOf() }.add(pinB)
+                bottomY = max(bottomY, y + 66f)
+            }
+            for ((tNet, pts) in thermalPins) {
+                if (pts.isEmpty()) continue
+                val first = pts.first()
+                badges += NetBadge("TH:$tNet", first, isGround = false)
+                if (pts.size >= 2) {
+                    // Connect pins sharing the same thermal node on a subtle bus segment.
+                    for (i in 1 until pts.size) {
+                        val a = pts[i - 1]
+                        val b = pts[i]
+                        if (kotlin.math.abs(a.y - b.y) < 1f) {
+                            wires += WireSegment("TH:$tNet", a, b)
+                        }
+                    }
+                }
+            }
+        }
+
+        val rightmostPinX = placed.flatMap { listOf(it.pinA.x, it.pinB.x) }.maxOrNull() ?: 380f
+        val hasVerticalOnRight = placed.any {
+            it.orientation == Orientation.VERTICAL && kotlin.math.abs(it.center.x - rightmostPinX) < 40f
+        }
+        val rightPad = if (hasVerticalOnRight) MARGIN_RIGHT else MARGIN_LEFT
+        val maxX = max(440f, rightmostPinX + rightPad)
+
+        val minY = (placed.flatMap { listOf(it.pinA.y, it.pinB.y) }.minOrNull() ?: TOP_RAIL_Y) - 68f
+        val yShift = if (minY < 56f) (56f - minY) else 0f
 
         return if (yShift > 0f) {
             SchematicScene(
@@ -239,7 +292,7 @@ object SchematicLayout {
                 junctions = junctions.map { GridPoint(it.x, it.y + yShift) },
                 badges = badges.map { it.copy(position = GridPoint(it.position.x, it.position.y + yShift)) },
                 width = maxX,
-                height = GROUND_RAIL_Y + yShift + 90f,
+                height = bottomY + yShift,
             )
         } else {
             SchematicScene(
@@ -248,17 +301,17 @@ object SchematicLayout {
                 junctions = junctions,
                 badges = badges,
                 width = maxX,
-                height = GROUND_RAIL_Y + 90f,
+                height = bottomY,
             )
         }
     }
 
-    private fun orderNonGroundNets(circuit: CircuitSpec): List<String> {
+    private fun orderNonGroundNets(components: List<ComponentSpec>): List<String> {
         val adj = mutableMapOf<String, MutableList<String>>()
         val allNets = linkedSetOf<String>()
         val sourceNets = mutableListOf<String>()
 
-        for (c in circuit.components) {
+        for (c in components) {
             val a = normalizeNet(c.nodeA)
             val b = normalizeNet(c.nodeB)
             if (a != "GND") allNets += a

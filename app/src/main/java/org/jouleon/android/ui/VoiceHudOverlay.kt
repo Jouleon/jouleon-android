@@ -167,54 +167,51 @@ fun VoiceHudOverlay(
         return
     }
 
-    // Portrait full HUD
+    // Compact portrait HUD (keeps maximum height free for both Schematic and Signal Plotter)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, CyberPalette.VoidBg.copy(alpha = 0.96f)),
-                ),
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .background(CyberPalette.PanelSurface.copy(alpha = 0.96f))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(CyberPalette.PanelElevated.copy(alpha = 0.92f))
+                .clip(RoundedCornerShape(10.dp))
+                .background(CyberPalette.PanelElevated)
                 .border(
                     width = 1.dp,
                     color = if (isListening) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                 )
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             Text(
                 text = bannerText,
                 color = bannerColor,
                 style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             listOf(
                 "Tiefpass 1 kHz",
                 "Buck 24V auf 12V",
-                "RLC Schwingkreis 5 kHz",
+                "Buck mit Kühlkörper",
+                "Zeige Verluste",
                 "Bode-Diagramm",
                 "Setze R1 auf 4,7 kΩ",
-                "Gleichrichter",
             ).forEach { phrase ->
                 Text(
                     text = "“$phrase”",
@@ -222,87 +219,69 @@ fun VoiceHudOverlay(
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 10.sp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CyberPalette.PanelSurface)
-                        .border(1.dp, CyberPalette.BorderGlow.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CyberPalette.VoidBg)
+                        .border(1.dp, CyberPalette.BorderGlow.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                         .clickable { onQuickVoicePhrase(phrase) }
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircleHudIcon(
-                    icon = Icons.Rounded.CameraAlt,
-                    contentDescription = "Photo schematic import",
-                    tint = CyberPalette.PlasmaAmber,
-                    borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
-                    sizeDp = 44,
-                    onClick = onPhotoImportClick,
-                )
-                Text(
-                    text = "PHOTO",
-                    color = CyberPalette.TextMuted,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 9.sp,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
+            CircleHudIcon(
+                icon = Icons.Rounded.CameraAlt,
+                contentDescription = "Photo schematic import",
+                tint = CyberPalette.PlasmaAmber,
+                borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
+                sizeDp = 38,
+                onClick = onPhotoImportClick,
+            )
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(52.dp)
                         .clickable(onClick = onVoiceOrbClick),
                     contentAlignment = Alignment.Center,
                 ) {
-                    VoiceOrbCanvas(orbColor, reactiveScale, 72)
+                    VoiceOrbCanvas(orbColor, reactiveScale, 52)
                     Icon(
                         imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
                         contentDescription = "Voice command",
                         tint = orbColor,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(23.dp),
                     )
                 }
                 val engineLabel = when (nanoStatus) {
-                    NanoStatus.AVAILABLE -> "GEMINI NANO · LOCAL"
-                    NanoStatus.DOWNLOADING -> "NANO DOWNLOADING…"
-                    NanoStatus.DOWNLOADABLE -> "NANO READY"
-                    NanoStatus.CHECKING -> "CHECKING NANO…"
-                    NanoStatus.UNAVAILABLE -> "LOCAL VOICE ENGINE"
+                    NanoStatus.AVAILABLE -> "GEMINI NANO"
+                    NanoStatus.DOWNLOADING -> "NANO LADEN…"
+                    NanoStatus.DOWNLOADABLE -> "NANO BEREIT"
+                    NanoStatus.CHECKING -> "NANO…"
+                    NanoStatus.UNAVAILABLE -> "LOKAL"
                 }
                 Text(
                     text = engineLabel,
                     color = if (nanoStatus == NanoStatus.AVAILABLE) CyberPalette.MatrixEmerald else CyberPalette.TextMuted,
                     style = MaterialTheme.typography.labelMedium,
-                    fontSize = 9.sp,
+                    fontSize = 8.sp,
                 )
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircleHudIcon(
-                    icon = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = "Undo",
-                    tint = CyberPalette.TextPrimary,
-                    borderColor = CyberPalette.BorderGlow,
-                    sizeDp = 44,
-                    onClick = onUndoClick,
-                )
-                Text(
-                    text = "UNDO",
-                    color = CyberPalette.TextMuted,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 9.sp,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
+            CircleHudIcon(
+                icon = Icons.AutoMirrored.Rounded.Undo,
+                contentDescription = "Undo",
+                tint = CyberPalette.TextPrimary,
+                borderColor = CyberPalette.BorderGlow,
+                sizeDp = 38,
+                onClick = onUndoClick,
+            )
         }
     }
 }

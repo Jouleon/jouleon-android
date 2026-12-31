@@ -237,6 +237,9 @@ object CommandDispatcher {
             "diode" -> "D"
             "switch" -> "S"
             "mosfet" -> "Q"
+            "thermal_resistor" -> "RTH"
+            "thermal_capacitor" -> "CTH"
+            "thermal_ambient" -> "TA"
             else -> "X"
         }
         val used = circuit.components.map { it.id.uppercase() }.toSet()
@@ -272,6 +275,9 @@ object CommandDispatcher {
             fSw = (cmd.frequencyHz ?: cmd.value).coerceAtLeast(1.0),
             duty = (cmd.duty ?: 0.5).coerceIn(0.05, 0.95),
         )
+        "thermal_resistor" -> ComponentKind.ThermalResistor(rTh = cmd.value.coerceAtLeast(0.01))
+        "thermal_capacitor" -> ComponentKind.ThermalCapacitor(cTh = cmd.value.coerceAtLeast(1e-4))
+        "thermal_ambient" -> ComponentKind.ThermalAmbient(tAmbC = cmd.value.coerceIn(-40.0, 150.0))
         else -> ComponentKind.Resistor(r = cmd.value.coerceAtLeast(1e-6))
     }
 
@@ -294,6 +300,9 @@ object CommandDispatcher {
                 kind.copy(duty = value.coerceIn(0.05, 0.95))
             }
             is ComponentKind.OpAmp -> kind.copy(gbw = value.coerceAtLeast(1.0))
+            is ComponentKind.ThermalResistor -> kind.copy(rTh = value.coerceAtLeast(0.01))
+            is ComponentKind.ThermalCapacitor -> kind.copy(cTh = value.coerceAtLeast(1e-4))
+            is ComponentKind.ThermalAmbient -> kind.copy(tAmbC = value.coerceIn(-40.0, 150.0))
         }
 
     private fun updateWaveform(w: SourceWaveform, value: Double, unitHint: String?): SourceWaveform =

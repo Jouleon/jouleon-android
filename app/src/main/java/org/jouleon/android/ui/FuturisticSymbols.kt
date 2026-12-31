@@ -86,6 +86,9 @@ object FuturisticSymbols {
                 is ComponentKind.Switch -> drawRoundedSwitch(center, bodyHalf, h, accent, isMosfet = false, pulsePhase = pulsePhase)
                 is ComponentKind.Mosfet -> drawRoundedSwitch(center, bodyHalf, h, accent, isMosfet = true, pulsePhase = pulsePhase)
                 is ComponentKind.OpAmp -> drawRoundedOpAmp(center, bodyHalf, h, accent)
+                is ComponentKind.ThermalResistor -> drawRoundedThermalResistor(center, bodyHalf, h, accent, pulsePhase)
+                is ComponentKind.ThermalCapacitor -> drawRoundedThermalCapacitor(center, bodyHalf, h, accent, pulsePhase)
+                is ComponentKind.ThermalAmbient -> drawRoundedThermalAmbient(center, bodyHalf, h, accent, pulsePhase)
             }
         }
     }
@@ -503,6 +506,149 @@ object FuturisticSymbols {
         drawLine(CyberPalette.TextPrimary, Offset(mx - tick, center.y - my), Offset(mx + tick, center.y - my), 2.0f, StrokeCap.Round)
         drawLine(CyberPalette.TextPrimary, Offset(mx, center.y - my - tick), Offset(mx, center.y - my + tick), 2.0f, StrokeCap.Round)
         drawLine(CyberPalette.TextPrimary, Offset(mx - tick, center.y + my), Offset(mx + tick, center.y + my), 2.0f, StrokeCap.Round)
+    }
+
+    /**
+     * Rounded futuristic thermal resistance / heatsink symbol with glowing cooling fins.
+     */
+    private fun DrawScope.drawRoundedThermalResistor(
+        center: Offset,
+        bodyHalf: Float,
+        h: Float,
+        accent: Color,
+        pulsePhase: Float,
+    ) {
+        val baseW = bodyHalf * 1.92f
+        val baseH = h * 0.56f
+        val baseTop = center.y + h * 0.26f
+        val baseTl = Offset(center.x - baseW * 0.5f, baseTop)
+        val baseR = CornerRadius(baseH * 0.5f, baseH * 0.5f)
+
+        // Thermal baseplate
+        drawRoundRect(
+            color = accent.copy(alpha = 0.24f + 0.12f * pulsePhase),
+            topLeft = baseTl,
+            size = Size(baseW, baseH),
+            cornerRadius = baseR,
+        )
+        drawRoundRect(
+            color = accent,
+            topLeft = baseTl,
+            size = Size(baseW, baseH),
+            cornerRadius = baseR,
+            style = Stroke(width = 2.2f),
+        )
+
+        // 4 rounded cooling fins rising from the baseplate
+        val fins = 4
+        val finW = (baseW * 0.13f).coerceAtLeast(3.5f)
+        val finH = h * 1.38f
+        val finSpan = baseW * 0.72f
+        val finStep = finSpan / (fins - 1)
+        val finR = CornerRadius(finW * 0.5f, finW * 0.5f)
+        for (i in 0 until fins) {
+            val fx = center.x - finSpan * 0.5f + i * finStep - finW * 0.5f
+            val ftl = Offset(fx, baseTop - finH + 2f)
+            drawRoundRect(
+                color = accent.copy(alpha = 0.22f * pulsePhase + 0.15f),
+                topLeft = ftl,
+                size = Size(finW, finH),
+                cornerRadius = finR,
+            )
+            drawRoundRect(
+                color = accent,
+                topLeft = ftl,
+                size = Size(finW, finH),
+                cornerRadius = finR,
+                style = Stroke(width = 1.9f),
+            )
+        }
+
+        drawTerminalPad(Offset(center.x - bodyHalf, center.y), accent)
+        drawTerminalPad(Offset(center.x + bodyHalf, center.y), accent)
+    }
+
+    /**
+     * Rounded futuristic thermal capacitance (heat storage block) with breathing core.
+     */
+    private fun DrawScope.drawRoundedThermalCapacitor(
+        center: Offset,
+        bodyHalf: Float,
+        h: Float,
+        accent: Color,
+        pulsePhase: Float,
+    ) {
+        val boxW = bodyHalf * 1.56f
+        val boxH = h * 1.95f
+        val tl = Offset(center.x - boxW * 0.5f, center.y - boxH * 0.5f)
+        val r = CornerRadius(boxH * 0.42f, boxH * 0.42f)
+
+        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(tl.x, center.y), accent, 2.2f)
+        drawGlowingLine(Offset(tl.x + boxW, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.2f)
+
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.36f * pulsePhase), CyberPalette.PanelSurface.copy(alpha = 0.94f)),
+                center = center,
+                radius = boxW * 0.65f,
+            ),
+            topLeft = tl,
+            size = Size(boxW, boxH),
+            cornerRadius = r,
+        )
+        drawRoundRect(accent.copy(alpha = 0.30f), tl, Size(boxW, boxH), r, style = Stroke(width = 6f))
+        drawRoundRect(accent, tl, Size(boxW, boxH), r, style = Stroke(width = 2.4f))
+
+        // Inner concentric thermal storage ring
+        val innerW = boxW * 0.52f
+        val innerH = boxH * 0.50f
+        drawRoundRect(
+            color = accent.copy(alpha = 0.72f),
+            topLeft = Offset(center.x - innerW * 0.5f, center.y - innerH * 0.5f),
+            size = Size(innerW, innerH),
+            cornerRadius = CornerRadius(innerH * 0.5f, innerH * 0.5f),
+            style = Stroke(width = 1.8f),
+        )
+        drawTerminalPad(Offset(center.x - bodyHalf, center.y), accent)
+        drawTerminalPad(Offset(center.x + bodyHalf, center.y), accent)
+    }
+
+    /**
+     * Rounded ambient temperature capsule with minimalist thermometer glyph.
+     */
+    private fun DrawScope.drawRoundedThermalAmbient(
+        center: Offset,
+        bodyHalf: Float,
+        h: Float,
+        accent: Color,
+        pulsePhase: Float,
+    ) {
+        val r = (bodyHalf * 0.74f).coerceAtLeast(h * 1.32f)
+        val tl = Offset(center.x - r, center.y - r)
+        val sz = Size(r * 2f, r * 2f)
+        val corner = CornerRadius(r * 0.72f, r * 0.72f)
+
+        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(center.x - r, center.y), accent, 2.2f)
+        drawGlowingLine(Offset(center.x + r, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.2f)
+
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.25f * pulsePhase + 0.08f), CyberPalette.PanelSurface.copy(alpha = 0.94f)),
+                center = center,
+                radius = r * 1.2f,
+            ),
+            topLeft = tl,
+            size = sz,
+            cornerRadius = corner,
+        )
+        drawRoundRect(accent.copy(alpha = 0.30f), tl, sz, corner, style = Stroke(width = 6.5f))
+        drawRoundRect(accent, tl, sz, corner, style = Stroke(width = 2.4f))
+
+        // Thermometer stem + bulb inside
+        val stemTop = center.y - r * 0.46f
+        val bulbY = center.y + r * 0.32f
+        drawLine(accent, Offset(center.x, stemTop), Offset(center.x, bulbY), strokeWidth = 3.0f, cap = StrokeCap.Round)
+        drawCircle(accent, radius = (r * 0.22f).coerceAtLeast(3.2f), center = Offset(center.x, bulbY))
     }
 
     /**

@@ -32,6 +32,7 @@ class JouleonJniIntegrationTest {
             TemplateRequest("rlc_step", paramA = 5_000.0),
             TemplateRequest("rlc_bandpass", paramA = 10_000.0),
             TemplateRequest("buck_converter", paramA = 24.0, paramB = 12.0, fSw = 50_000.0),
+            TemplateRequest("buck_thermal", paramA = 24.0, paramB = 12.0, fSw = 50_000.0),
             TemplateRequest("half_wave_rectifier", paramA = 50.0),
             TemplateRequest("voltage_divider", paramA = 12.0, paramB = 0.25),
             TemplateRequest("inverting_opamp", paramA = 5.0),
@@ -98,5 +99,28 @@ class JouleonJniIntegrationTest {
         )
         val q1At125 = sim125.transient!!.semiconductorLosses!!.devices.first { it.id == "Q1" }
         assertTrue("Q1 conduction loss rises at 125C", q1At125.conductionW > q1At25.conductionW)
+    }
+
+    @Test
+    fun buckThermalCoupledTemperaturesRoundTripOverJni() {
+        val tpl = JouleonNative.buildTemplate(
+            TemplateRequest("buck_thermal", paramA = 24.0, paramB = 12.0, fSw = 50_000.0),
+        )
+        assertTrue("buck_thermal template failed: ${tpl.error}", tpl.ok)
+        val circuit = requireNotNull(tpl.circuit)
+
+        val sim = JouleonNative.simulate(
+            SimulationRequest(circuit, AnalysisKind.Transient(tStop = 2e-3)),
+        )
+        assertTrue("buck_thermal sim failed: ${sim.error}", sim.ok)
+        val losses = requireNotNull(sim.transient?.semiconductorLosses)
+        assertTrue("buck_thermal must use coupled electro-thermal solver", losses.coupled)
+        assertEquals(40.0, requireNotNull(losses.tAmbientC), 1e-6)
+        val q1 = losses.devices.first { it.id == "Q1" }
+        val d1 = losses.devices.first { it.id == "D1" }
+        assertNotNull("Q1 must report solved T_j", q1.tJC)
+        assertNotNull("D1 must report solved T_j", d1.tJC)
+        assertTrue("Q1 T_j (${q1.tJC}) must exceed ambient 40 C", q1.tJC!! > 40.0)
+        assertTrue("D1 T_j (${d1.tJC}) must exceed ambient 40 C", d1.tJC!! > 40.0)
     }
 }

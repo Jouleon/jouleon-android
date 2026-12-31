@@ -130,6 +130,25 @@ pub enum ComponentKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r_out: Option<f64>,
     },
+    /// Thermal resistance (e.g. junction-to-heatsink or heatsink-to-ambient) in K/W (> 0).
+    /// Connects thermal nodes `node_a` (e.g. `"Q1"`, `"HS"`) and `node_b` (e.g. `"HS"`, `"TAMB"`).
+    ThermalResistor { r_th: f64 },
+    /// Thermal heat capacity (thermal mass) in J/K (> 0) at thermal node `node_a` to ambient `node_b`.
+    ThermalCapacitor { c_th: f64 },
+    /// Fixed ambient temperature reference in °C (connected to `"TAMB"` / `"AMBIENT"`).
+    ThermalAmbient { t_amb_c: f64 },
+}
+
+impl ComponentKind {
+    /// True for thermal-domain components (solved via `jouleon_core::thermal::ThermalNetwork`).
+    pub fn is_thermal(&self) -> bool {
+        matches!(
+            self,
+            ComponentKind::ThermalResistor { .. }
+                | ComponentKind::ThermalCapacitor { .. }
+                | ComponentKind::ThermalAmbient { .. }
+        )
+    }
 }
 
 fn default_vf0() -> f64 {
@@ -321,8 +340,17 @@ pub struct TransientOutput {
 pub struct SemiconductorLossOutput {
     /// Averaging window length in s.
     pub window_s: f64,
-    /// Junction temperature T_j in °C used for device models.
+    /// Reference/default junction temperature T_j in °C (or max T_j when coupled).
     pub t_j_c: f64,
+    /// True when solved via coupled electro-thermal fixed point (`circuit_losses_coupled`).
+    #[serde(default)]
+    pub coupled: bool,
+    /// Ambient temperature in °C when a thermal network is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub t_ambient_c: Option<f64>,
+    /// Optional thermal warning (e.g. runaway or high T_j).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     /// Total semiconductor loss (conduction + switching + recovery) in W.
     pub total_w: f64,
     /// Net average power delivered by all sources over the window in W.
@@ -346,6 +374,9 @@ pub struct DeviceLossEntry {
     pub switching_w: f64,
     /// Total device loss in W (`conduction_w + switching_w`).
     pub total_w: f64,
+    /// Junction temperature T_j of this device in °C (coupled or fixed).
+    #[serde(default = "default_t_j_c")]
+    pub t_j_c: f64,
 }
 
 /// One time-domain signal trace ready for interactive plotting.

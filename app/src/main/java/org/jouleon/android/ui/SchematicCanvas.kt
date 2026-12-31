@@ -67,6 +67,7 @@ fun SchematicCanvas(
     probedTarget: String?,
     nodeTelemetryVolts: Map<String, Double>,
     deviceLossWatts: Map<String, Double> = emptyMap(),
+    deviceJunctionTempsC: Map<String, Double> = emptyMap(),
     onProbeSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -206,6 +207,7 @@ fun SchematicCanvas(
                     isProbed = isProbed,
                     pulsePhase = pulsePhase,
                     lossWatts = deviceLossWatts[comp.spec.id],
+                    junctionTempC = deviceJunctionTempsC[comp.spec.id],
                     labelPaint = labelPaint,
                     valuePaint = valuePaint,
                 )
@@ -217,32 +219,43 @@ fun SchematicCanvas(
                 if (badge.isGround) {
                     drawRoundedGround(pt, fit.scale)
                 } else {
-                    val isProbed = probedTarget != null && probedTarget.equals(badge.net, ignoreCase = true)
-                    val accent = if (isProbed) CyberPalette.NeonCyan else CyberPalette.PlasmaAmber
+                    val isThermalBadge = badge.net.startsWith("TH:")
+                    val displayNet = if (isThermalBadge) badge.net.removePrefix("TH:") else badge.net
+                    val isProbed = probedTarget != null && probedTarget.equals(displayNet, ignoreCase = true)
+                    val accent = when {
+                        isProbed -> CyberPalette.NeonCyan
+                        isThermalBadge -> CyberPalette.NeonMagenta
+                        else -> CyberPalette.PlasmaAmber
+                    }
                     if (isProbed) {
                         drawCircle(
                             color = CyberPalette.NeonCyan.copy(alpha = 0.28f * pulsePhase),
-                            radius = 16f,
+                            radius = 15f,
                             center = pt,
                             style = Stroke(width = 1.8f),
                         )
                     }
-                    drawCircle(CyberPalette.VoidBg, radius = 5.5f, center = pt)
-                    drawCircle(accent, radius = 3.8f, center = pt)
+                    drawCircle(CyberPalette.VoidBg, radius = 5f, center = pt)
+                    drawCircle(accent, radius = 3.5f, center = pt)
 
-                    val voltage = nodeTelemetryVolts[badge.net]
-                    val text = if (voltage != null) {
-                        "${badge.net} · ${SiFormat.format(voltage, "V", 2)}"
+                    val text = if (isThermalBadge) {
+                        val tj = deviceJunctionTempsC[displayNet]
+                        if (tj != null) "$displayNet · ${SiFormat.formatTempC(tj)}" else displayNet
                     } else {
-                        badge.net
+                        val voltage = nodeTelemetryVolts[displayNet]
+                        if (voltage != null) {
+                            "$displayNet · ${SiFormat.format(voltage, "V", 2)}"
+                        } else {
+                            displayNet
+                        }
                     }
                     badgePaint.color = accent.toArgb()
-                    badgePaint.textSize = (17.5f * fit.scale).coerceIn(15f, 24f)
+                    badgePaint.textSize = (16f * fit.scale).coerceIn(11f, 22f)
 
                     val textW = badgePaint.measureText(text)
-                    val pillH = badgePaint.textSize + 10f
-                    val pillW = textW + 18f
-                    val pillCenterY = pt.y - (22f * fit.scale).coerceIn(18f, 32f)
+                    val pillH = badgePaint.textSize + 8f
+                    val pillW = textW + 14f
+                    val pillCenterY = pt.y - (20f * fit.scale).coerceIn(14f, 30f)
                     val pillTl = Offset(pt.x - pillW * 0.5f, pillCenterY - pillH * 0.5f)
                     val pillR = CornerRadius(pillH * 0.5f, pillH * 0.5f)
 
@@ -253,11 +266,11 @@ fun SchematicCanvas(
                         cornerRadius = pillR,
                     )
                     drawRoundRect(
-                        color = accent.copy(alpha = if (isProbed) 0.85f else 0.45f),
+                        color = accent.copy(alpha = if (isProbed) 0.85f else 0.48f),
                         topLeft = pillTl,
                         size = Size(pillW, pillH),
                         cornerRadius = pillR,
-                        style = Stroke(width = 1.4f),
+                        style = Stroke(width = 1.3f),
                     )
 
                     drawContext.canvas.nativeCanvas.drawText(
@@ -308,9 +321,11 @@ private fun DrawScope.drawRoundedNetWires(
 
     val byNet = wires.groupBy { it.net }
     for ((net, segments) in byNet) {
-        val isProbed = probedTarget != null && probedTarget.equals(net, ignoreCase = true)
+        val isThermal = net.startsWith("TH:")
+        val isProbed = probedTarget != null && probedTarget.equals(net.removePrefix("TH:"), ignoreCase = true)
         val wireColor = when {
             net == "GND" -> CyberPalette.TextMuted
+            isThermal -> CyberPalette.NeonMagenta.copy(alpha = 0.75f)
             isProbed -> CyberPalette.NeonCyan
             else -> CyberPalette.WireBlue
         }
@@ -346,8 +361,8 @@ private fun DrawScope.drawRoundedNetWires(
             )
         }
 
-        // Animated signal photons along active (non-GND) segments
-        if (net != "GND") {
+        // Animated signal photons along active electrical (non-GND, non-thermal) segments
+        if (net != "GND" && !isThermal) {
             for (wire in segments) {
                 val p1 = fit.toScreen(wire.start)
                 val p2 = fit.toScreen(wire.end)
@@ -426,14 +441,15 @@ private fun computeFitTransform(
     userScale: Float,
     userPan: Offset,
 ): FitTransform {
-    val pad = 32f
-    val baseScale = min(
-        (canvas.width - pad * 2f).coerceAtLeast(100f) / sceneW,
-        (canvas.height - pad * 2f).coerceAtLeast(100f) / sceneH,
-    )
+    val padX = 16f
+    val padTop = 28f
+    val padBottom = 14f
+    val availW = (canvas.width - padX * 2f).coerceAtLeast(80f)
+    val availH = (canvas.height - padTop - padBottom).coerceAtLeast(80f)
+    val baseScale = min(availW / sceneW, availH / sceneH)
     val s = baseScale * userScale
-    val ox = (canvas.width - sceneW * s) * 0.5f + userPan.x
-    val oy = (canvas.height - sceneH * s) * 0.5f + userPan.y
+    val ox = padX + (availW - sceneW * s) * 0.5f + userPan.x
+    val oy = padTop + (availH - sceneH * s) * 0.5f + userPan.y
     return FitTransform(s, ox, oy)
 }
 
@@ -467,6 +483,7 @@ private fun DrawScope.drawPlacedComponent(
     isProbed: Boolean,
     pulsePhase: Float,
     lossWatts: Double?,
+    junctionTempC: Double?,
     labelPaint: Paint,
     valuePaint: Paint,
 ) {
@@ -476,6 +493,7 @@ private fun DrawScope.drawPlacedComponent(
 
     val accent = when {
         isProbed -> CyberPalette.NeonCyan
+        comp.spec.kind.isThermal() -> CyberPalette.NeonMagenta
         comp.spec.kind is ComponentKind.VoltageSource || comp.spec.kind is ComponentKind.CurrentSource -> CyberPalette.PlasmaAmber
         comp.spec.kind is ComponentKind.Switch || comp.spec.kind is ComponentKind.Mosfet -> CyberPalette.NeonMagenta
         comp.spec.kind is ComponentKind.Diode -> CyberPalette.MatrixEmerald
@@ -493,18 +511,21 @@ private fun DrawScope.drawPlacedComponent(
         pulsePhase = pulsePhase,
     )
 
-    // Component ID & formatted SI value label
-    val labelOffset = if (comp.orientation == Orientation.VERTICAL) {
-        Offset(center.x + (54f * fit.scale).coerceIn(40f, 74f), center.y - 4f)
+    // Component ID & formatted SI value label scaled cleanly for narrow portrait viewports.
+    val isVert = comp.orientation == Orientation.VERTICAL
+    labelPaint.textAlign = if (isVert) Paint.Align.LEFT else Paint.Align.CENTER
+    valuePaint.textAlign = if (isVert) Paint.Align.LEFT else Paint.Align.CENTER
+    val labelOffset = if (isVert) {
+        Offset(center.x + (26f * fit.scale).coerceIn(16f, 38f), center.y - 4f)
     } else {
-        Offset(center.x, center.y - (32f * fit.scale).coerceIn(26f, 46f))
+        Offset(center.x, center.y - (30f * fit.scale).coerceIn(22f, 44f))
     }
-    labelPaint.textSize = (19.5f * fit.scale).coerceIn(17f, 27f)
-    valuePaint.textSize = (15.5f * fit.scale).coerceIn(14f, 21f)
+    labelPaint.textSize = (18f * fit.scale).coerceIn(12f, 24f)
+    valuePaint.textSize = (14.5f * fit.scale).coerceIn(10.5f, 19f)
     valuePaint.color = accent.toArgb()
 
     drawContext.canvas.nativeCanvas.drawText(comp.spec.id, labelOffset.x, labelOffset.y, labelPaint)
-    val lineStep = (18.5f * fit.scale).coerceIn(16f, 25f)
+    val lineStep = (17f * fit.scale).coerceIn(12f, 23f)
     drawContext.canvas.nativeCanvas.drawText(
         SiFormat.formatComponentValue(comp.spec.kind),
         labelOffset.x,
@@ -513,11 +534,18 @@ private fun DrawScope.drawPlacedComponent(
     )
     if (lossWatts != null && lossWatts > 0.0) {
         valuePaint.color = CyberPalette.NeonMagenta.toArgb()
+        val thermalText = if (junctionTempC != null) {
+            "${SiFormat.format(lossWatts, "W", 1)}·${SiFormat.formatTempC(junctionTempC)}"
+        } else {
+            "P ${SiFormat.format(lossWatts, "W", 2)}"
+        }
         drawContext.canvas.nativeCanvas.drawText(
-            "P ${SiFormat.format(lossWatts, "W", 2)}",
+            thermalText,
             labelOffset.x,
             labelOffset.y + lineStep * 2f,
             valuePaint,
         )
     }
+    labelPaint.textAlign = Paint.Align.CENTER
+    valuePaint.textAlign = Paint.Align.CENTER
 }

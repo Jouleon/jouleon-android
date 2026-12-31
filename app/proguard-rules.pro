@@ -3,12 +3,15 @@
     public static native <methods>;
 }
 
-# Keep kotlinx.serialization DTOs used across the Rust JNI boundary
--keepattributes *Annotation*, InnerClasses
+# Keep kotlinx.serialization DTOs used across Rust JNI, Gemini Nano, and Photo draft
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class org.jouleon.android.bridge.** {
+-keep class org.jouleon.android.bridge.** { *; }
+-keep class org.jouleon.android.voice.NanoCommandJson** { *; }
+-keep class org.jouleon.android.photo.** { *; }
+-keepclassmembers class org.jouleon.android.** {
     *** Companion;
 }
--keepclasseswithmembers class org.jouleon.android.bridge.** {
+-keepclasseswithmembers class org.jouleon.android.** {
     kotlinx.serialization.KSerializer serializer(...);
 }

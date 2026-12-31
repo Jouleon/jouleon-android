@@ -30,6 +30,14 @@ object SiFormat {
         return "$formatted $prefix$unit"
     }
 
+    fun formatTempC(valueC: Double): String {
+        if (!valueC.isFinite()) return "— °C"
+        val rounded = String.format(Locale.US, "%.1f", valueC)
+            .trimEnd('0')
+            .trimEnd('.')
+        return "$rounded °C"
+    }
+
     fun formatComponentValue(kind: ComponentKind): String = when (kind) {
         is ComponentKind.Resistor -> format(kind.r, "Ω")
         is ComponentKind.Capacitor -> format(kind.c, "F")
@@ -40,6 +48,9 @@ object SiFormat {
         is ComponentKind.Switch -> "${format(kind.fSw, "Hz", 0)} · ${(kind.duty * 100).toInt()}%"
         is ComponentKind.Mosfet -> "${format(kind.fSw, "Hz", 0)} · ${(kind.duty * 100).toInt()}%"
         is ComponentKind.OpAmp -> if (kind.gbw != null) "GBW ${format(kind.gbw, "Hz", 0)}" else "IDEAL"
+        is ComponentKind.ThermalResistor -> format(kind.rTh, "K/W", 1)
+        is ComponentKind.ThermalCapacitor -> format(kind.cTh, "J/K", 2)
+        is ComponentKind.ThermalAmbient -> formatTempC(kind.tAmbC)
     }
 
     private fun formatWaveform(w: SourceWaveform, unit: String): String = when (w) {
@@ -56,11 +67,18 @@ object SiFormat {
         parseAllValuesWithUnits(text).firstOrNull()
 
     /**
-     * Parses all spoken/written German or English SI quantities in [text], such as:
-     * "10 kiloohm", "4,7 µF", "100 mikro fahrrad", "2,5 mH", "50 khz", "10 millisekunden", "12 volt".
+     * Parses all spoken/written German or English SI quantities in [text], including thermal
+     * units (`K/W`, `J/K`, `°C` / `Grad`).
      */
     fun parseAllValuesWithUnits(text: String): List<Pair<Double, String>> {
         val cleaned = text.lowercase(Locale.ROOT)
+            .replace("kelvin pro watt", "k/w")
+            .replace("kelvin per watt", "k/w")
+            .replace("joule pro kelvin", "j/k")
+            .replace("joule per kelvin", "j/k")
+            .replace("grad celsius", "°c")
+            .replace("degrees celsius", "°c")
+            .replace("grad", "°c")
             .replace("mikro fahrrad", "µf")
             .replace("mikrofahrrad", "µf")
             .replace("mikro farad", "µf")
@@ -107,24 +125,25 @@ object SiFormat {
             .replace("henry", "h")
             .replace("ω", "ohm")
 
-        val regex = Regex("""(-?\d+(?:[.,]\d+)?)\s*(meg|g|m|k|µ|u|n|p)?\s*(ohm|hz|f|h|v|a|s)(?![a-z])""")
+        val regex = Regex("""(-?\d+(?:[.,]\d+)?)\s*(meg|g|m|k|µ|u|n|p)?\s*(k/w|j/k|°c|ohm|hz|f|h|v|a|s)(?![a-z])""")
         return regex.findAll(cleaned).mapNotNull { match ->
             val number = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@mapNotNull null
             val rawPrefix = match.groupValues[2]
             val rawUnit = match.groupValues[3]
 
-            val multiplier = when (rawPrefix) {
-                "g" -> 1e9
-                "meg" -> 1e6
-                "m" -> if (rawUnit == "hz" || rawUnit == "ohm") {
+            val multiplier = when {
+                rawUnit == "k/w" || rawUnit == "j/k" || rawUnit == "°c" -> 1.0
+                rawPrefix == "g" -> 1e9
+                rawPrefix == "meg" -> 1e6
+                rawPrefix == "m" -> if (rawUnit == "hz" || rawUnit == "ohm") {
                     if (text.contains("MΩ") || text.contains("MHz")) 1e6 else 1e-3
                 } else {
                     1e-3
                 }
-                "k" -> 1e3
-                "µ", "u" -> 1e-6
-                "n" -> 1e-9
-                "p" -> 1e-12
+                rawPrefix == "k" -> 1e3
+                rawPrefix == "µ" || rawPrefix == "u" -> 1e-6
+                rawPrefix == "n" -> 1e-9
+                rawPrefix == "p" -> 1e-12
                 else -> 1.0
             }
 
@@ -136,6 +155,9 @@ object SiFormat {
                 "a" -> "A"
                 "hz" -> "Hz"
                 "s" -> "s"
+                "k/w" -> "K/W"
+                "j/k" -> "J/K"
+                "°c" -> "°C"
                 else -> rawUnit
             }
             (number * multiplier) to canonicalUnit

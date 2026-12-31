@@ -17,12 +17,25 @@ object RuleVoiceParser {
         if (text.isEmpty()) return VoiceCommand.Unknown(rawTranscript, "Empty transcript")
         val lower = text.lowercase(Locale.ROOT)
 
-        // 1. Help / Losses / Junction Temperature / Undo / Clear / View mode
+        // 1. Help / Losses / Junction Temperature / Ambient / Undo / Clear / View mode
         if (lower.contains("hilfe") || lower.contains("befehle") || lower == "help" || lower.contains("commands")) {
             return VoiceCommand.ShowHelp
         }
         if (lower.contains("verlust") || lower.contains("halbleiterverlust") || lower.contains("losses") || lower.contains("loss")) {
             return VoiceCommand.ShowLosses
+        }
+        if (lower.contains("umgebung") || lower.contains("ambient")) {
+            val deg = Regex("""(-?\d+(?:[.,]\d+)?)""")
+                .find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+            if (deg != null) {
+                return VoiceCommand.AddComponent(
+                    kind = "thermal_ambient",
+                    id = "TA1",
+                    value = deg.coerceIn(-40.0, 150.0),
+                    nodeA = "TAMB",
+                    nodeB = "GND",
+                )
+            }
         }
         if (lower.contains("temperatur") || lower.contains("sperrschicht") || lower.contains("junction") ||
             lower.contains("grad") || lower.contains("°c") || lower.contains("t_j")
@@ -119,6 +132,16 @@ object RuleVoiceParser {
             lower.contains("schwingkreis") || lower.contains("rlc") -> {
                 VoiceCommand.LoadTemplate("rlc_step", paramA = firstHz)
             }
+            (lower.contains("buck") || lower.contains("tiefsetzsteller")) &&
+                (lower.contains("kühl") || lower.contains("therm") || lower.contains("heatsink")) -> {
+                val volts = values.filter { it.second == "V" }.map { it.first }
+                VoiceCommand.LoadTemplate(
+                    template = "buck_thermal",
+                    paramA = volts.getOrNull(0),
+                    paramB = volts.getOrNull(1),
+                    fSw = firstHz,
+                )
+            }
             lower.contains("buck") || lower.contains("tiefsetzsteller") || lower.contains("abwärtswandler") -> {
                 val volts = values.filter { it.second == "V" }.map { it.first }
                 VoiceCommand.LoadTemplate(
@@ -165,6 +188,11 @@ object RuleVoiceParser {
 
     private fun parseAddComponent(lower: String, raw: String, circuit: CircuitSpec): VoiceCommand? {
         val kind = when {
+            lower.contains("thermische kapazität") || lower.contains("wärmekapazität") ||
+                lower.contains("thermal capacitor") || lower.contains("cth") -> "thermal_capacitor"
+            lower.contains("kühlkörper") || lower.contains("heatsink") ||
+                lower.contains("thermischer widerstand") || lower.contains("wärmewiderstand") ||
+                lower.contains("thermal resistor") || lower.contains("rth") -> "thermal_resistor"
             lower.contains("widerstand") || lower.contains("resistor") -> "resistor"
             lower.contains("kondensator") || lower.contains("capacitor") -> "capacitor"
             lower.contains("spule") || lower.contains("induktivität") || lower.contains("inductor") -> "inductor"
@@ -175,12 +203,14 @@ object RuleVoiceParser {
             lower.contains("mosfet") -> "mosfet"
             else -> return null
         }
-        val isExplicitAdd = lower.contains("füge") || lower.contains("neu") || lower.contains("add") ||
-            lower.contains("platziere") || lower.contains("baue") || lower.contains("zwischen") ||
-            lower.contains("von ")
+        val isThermal = kind.startsWith("thermal_")
+        val isExplicitAdd = isThermal || lower.contains("füge") || lower.contains("neu") ||
+            lower.contains("add") || lower.contains("platziere") || lower.contains("baue") ||
+            lower.contains("zwischen") || lower.contains("von ") || lower.contains("an ")
         if (!isExplicitAdd) return null
 
         val parsed = SiFormat.parseValueWithUnit(raw)
+        val bareNum = Regex("""(\d+(?:[.,]\d+)?)""").find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
         val defaultVal = when (kind) {
             "resistor" -> 1_000.0
             "capacitor" -> 10e-6
@@ -189,10 +219,23 @@ object RuleVoiceParser {
             "current_source" -> 0.01
             "diode" -> 0.7
             "switch", "mosfet" -> 50_000.0
+            "thermal_resistor" -> 10.0
+            "thermal_capacitor" -> 2.0
             else -> 1.0
         }
-        val id = findComponentId(lower)
-        val nets = extractNetPair(lower) ?: defaultNetsForNextComponent(kind, circuit)
+        val id = if (isThermal) {
+            Regex("""\b(rth\d+|cth\d+|ta\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+        } else {
+            findComponentId(lower)
+        }
+        val targetDevice = if (isThermal) {
+            Regex("""\b([qds]\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+        } else {
+            null
+        }
+        val nets = extractNetPair(lower)
+            ?: if (isThermal && targetDevice != null) (targetDevice to "TAMB")
+            else defaultNetsForNextComponent(kind, circuit)
         val waveformKind = when {
             lower.contains("sinus") || lower.contains("sine") -> "sine"
             lower.contains("sprung") || lower.contains("step") -> "step"
@@ -202,7 +245,7 @@ object RuleVoiceParser {
         return VoiceCommand.AddComponent(
             kind = kind,
             id = id,
-            value = parsed?.first ?: defaultVal,
+            value = parsed?.first ?: (if (isThermal) bareNum ?: defaultVal else defaultVal),
             nodeA = nets.first,
             nodeB = nets.second,
             waveformKind = waveformKind,
@@ -212,7 +255,7 @@ object RuleVoiceParser {
     }
 
     private fun findComponentId(lower: String): String? {
-        val m = Regex("""\b([rclvidqsu]\d+)\b""").find(lower) ?: return null
+        val m = Regex("""\b(rth\d+|cth\d+|ta\d+|[rclvidqsu]\d+)\b""").find(lower) ?: return null
         return m.groupValues[1].uppercase(Locale.ROOT)
     }
 

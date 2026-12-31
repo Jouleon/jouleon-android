@@ -19,6 +19,9 @@ pub fn build_template(req: &TemplateRequest) -> TemplateResponse {
         "buck" | "buck_converter" | "tiefsetzsteller" => {
             build_buck_converter(req.param_a, req.param_b, req.f_sw)
         }
+        "buck_thermal" | "kuehlkoerper" | "thermal_buck" => {
+            build_buck_thermal(req.param_a, req.param_b, req.f_sw)
+        }
         "rectifier" | "half_wave_rectifier" | "gleichrichter" => {
             build_half_wave_rectifier(req.param_a)
         }
@@ -356,6 +359,60 @@ fn build_buck_converter(
         suggested_t_stop: Some(40.0 / f_sw),
         suggested_mode: Some("transient".into()),
     }
+}
+
+/// Buck converter with a shared heatsink thermal network (R_th, C_th, T_amb) solved by
+/// `jouleon_core::circuit::losses::circuit_losses_coupled`.
+fn build_buck_thermal(
+    v_in_opt: Option<f64>,
+    v_out_opt: Option<f64>,
+    f_sw_opt: Option<f64>,
+) -> TemplateResponse {
+    let mut base = build_buck_converter(v_in_opt, v_out_opt, f_sw_opt);
+    if let Some(ref mut c) = base.circuit {
+        c.name = format!("{} + Thermal", c.name);
+        c.components.push(ComponentSpec {
+            id: "RTH1".into(),
+            kind: ComponentKind::ThermalResistor { r_th: 12.0 },
+            node_a: "Q1".into(),
+            node_b: "HS".into(),
+            node_c: None,
+            node_d: None,
+        });
+        c.components.push(ComponentSpec {
+            id: "RTH2".into(),
+            kind: ComponentKind::ThermalResistor { r_th: 18.0 },
+            node_a: "D1".into(),
+            node_b: "HS".into(),
+            node_c: None,
+            node_d: None,
+        });
+        c.components.push(ComponentSpec {
+            id: "RTH3".into(),
+            kind: ComponentKind::ThermalResistor { r_th: 6.0 },
+            node_a: "HS".into(),
+            node_b: "TAMB".into(),
+            node_c: None,
+            node_d: None,
+        });
+        c.components.push(ComponentSpec {
+            id: "CTH1".into(),
+            kind: ComponentKind::ThermalCapacitor { c_th: 2.5 },
+            node_a: "HS".into(),
+            node_b: "TAMB".into(),
+            node_c: None,
+            node_d: None,
+        });
+        c.components.push(ComponentSpec {
+            id: "TA1".into(),
+            kind: ComponentKind::ThermalAmbient { t_amb_c: 40.0 },
+            node_a: "TAMB".into(),
+            node_b: "GND".into(),
+            node_c: None,
+            node_d: None,
+        });
+    }
+    base
 }
 
 /// Half-wave diode rectifier with smoothing capacitor.

@@ -105,4 +105,31 @@ class RuleVoiceParserTest {
         assertTrue(tj is VoiceCommand.SetJunctionTemp)
         assertEquals(100.0, (tj as VoiceCommand.SetJunctionTemp).tJC, 1e-6)
     }
+
+    @Test
+    fun parsesThermalTemplateAndThermalComponents() {
+        val buckTh = RuleVoiceParser.parse("Buck mit Kühlkörper", empty)
+        assertTrue(buckTh is VoiceCommand.LoadTemplate)
+        assertEquals("buck_thermal", (buckTh as VoiceCommand.LoadTemplate).template)
+
+        val rth = RuleVoiceParser.parse("Füge Kühlkörper 10 K/W zwischen Q1 und TAMB ein", empty)
+        assertTrue(rth is VoiceCommand.AddComponent)
+        val rthAdd = rth as VoiceCommand.AddComponent
+        assertEquals("thermal_resistor", rthAdd.kind)
+        assertEquals(10.0, rthAdd.value, 1e-6)
+        assertEquals("Q1", rthAdd.nodeA)
+        assertEquals("TAMB", rthAdd.nodeB)
+
+        val cth = RuleVoiceParser.parse("Füge thermische Kapazität 2,5 J/K zwischen HS und TAMB ein", empty)
+        assertTrue(cth is VoiceCommand.AddComponent)
+        val cthAdd = cth as VoiceCommand.AddComponent
+        assertEquals("thermal_capacitor", cthAdd.kind)
+        assertEquals(2.5, cthAdd.value, 1e-6)
+
+        val amb = RuleVoiceParser.parse("Umgebungstemperatur 45 Grad", empty)
+        assertTrue(amb is VoiceCommand.AddComponent)
+        val ambAdd = amb as VoiceCommand.AddComponent
+        assertEquals("thermal_ambient", ambAdd.kind)
+        assertEquals(45.0, ambAdd.value, 1e-6)
+    }
 }

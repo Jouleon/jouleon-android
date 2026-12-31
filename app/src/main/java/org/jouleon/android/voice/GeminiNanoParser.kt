@@ -151,10 +151,10 @@ class GeminiNanoParser {
             .distinct()
             .joinToString(",")
         return """
-Return ONLY one JSON object for the circuit command (SI units: Ω,F,H,V,A,s,Hz).
+Return ONLY one JSON object for the circuit command (SI units: Ω,F,H,V,A,s,Hz,K/W,J/K,°C).
 Actions:
-- {"action":"load_template","template":"rc_lowpass|rc_highpass|rlc_step|rlc_bandpass|buck_converter|half_wave_rectifier|voltage_divider|inverting_opamp","param_a":number,"param_b":number}
-- {"action":"add_component","kind":"resistor|capacitor|inductor|voltage_source|diode|switch|mosfet","id":"R2","value":1000,"node_a":"OUT","node_b":"GND"}
+- {"action":"load_template","template":"rc_lowpass|rc_highpass|rlc_step|rlc_bandpass|buck_converter|buck_thermal|half_wave_rectifier|voltage_divider|inverting_opamp","param_a":number,"param_b":number}
+- {"action":"add_component","kind":"resistor|capacitor|inductor|voltage_source|current_source|diode|switch|mosfet|thermal_resistor|thermal_capacitor|thermal_ambient","id":"R2","value":1000,"node_a":"OUT","node_b":"GND"}
 - {"action":"set_value","id":"R1","value":10000}
 - {"action":"remove_component","id":"R2"}
 - {"action":"run_simulation","mode":"transient|ac|dc","t_stop":0.01}

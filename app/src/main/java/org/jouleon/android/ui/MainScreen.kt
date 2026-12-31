@@ -70,39 +70,33 @@ fun MainScreen(
         val isLandscape = maxWidth > maxHeight
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar with official Jouleon-S logo + SPLIT / SCHEMA / PLOT + ? Help button
+            // Compact single-line top bar: logo + title take remaining space so SPLIT|SCHEMA|PLOT|? never clip on narrow portrait phones
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = if (isLandscape) 4.dp else 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    JouleonLogoMark(modifier = Modifier.size(if (isLandscape) 26.dp else 32.dp))
-                    Column {
-                        Text(
-                            text = "JOULEON S",
-                            color = CyberPalette.TextPrimary,
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        if (!isLandscape) {
-                            Text(
-                                text = if (uiState.isSimulating) "SOLVING IN JOULEON-CORE…" else uiState.coreVersion,
-                                color = CyberPalette.TextMuted,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontSize = 9.sp,
-                            )
-                        }
-                    }
+                    JouleonLogoMark(modifier = Modifier.size(26.dp))
+                    Text(
+                        text = if (uiState.isSimulating) "SOLVING…" else "JOULEON S",
+                        color = CyberPalette.TextPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ViewportChip("SPLIT", uiState.viewportMode == ViewportMode.SPLIT) {
                         onViewportChange(ViewportMode.SPLIT)
@@ -118,7 +112,7 @@ fun MainScreen(
                             .size(26.dp)
                             .clip(CircleShape)
                             .background(CyberPalette.PanelElevated)
-                            .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.65f), CircleShape)
+                            .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.75f), CircleShape)
                             .clickable(onClick = onOpenHelp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -151,6 +145,7 @@ fun MainScreen(
                         probedTarget = uiState.probedTarget,
                         nodeTelemetryVolts = uiState.nodeTelemetryVolts,
                         deviceLossWatts = uiState.deviceLossWatts,
+                        deviceJunctionTempsC = uiState.deviceJunctionTempsC,
                         onProbeSelected = onProbeSelected,
                         modifier = Modifier
                             .fillMaxHeight()
@@ -185,10 +180,11 @@ fun MainScreen(
                             probedTarget = uiState.probedTarget,
                             nodeTelemetryVolts = uiState.nodeTelemetryVolts,
                             deviceLossWatts = uiState.deviceLossWatts,
+                            deviceJunctionTempsC = uiState.deviceJunctionTempsC,
                             onProbeSelected = onProbeSelected,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.48f else 1f),
+                                .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.46f else 1f),
                         )
                     }
 
@@ -214,7 +210,7 @@ fun MainScreen(
                             onSelectJunctionTemp = onSelectJunctionTemp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.52f else 1f),
+                                .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.54f else 1f),
                         )
                     }
                 }
@@ -290,15 +286,16 @@ private fun ViewportChip(label: String, selected: Boolean, onClick: () -> Unit) 
         color = if (selected) CyberPalette.VoidBg else CyberPalette.TextSecondary,
         style = MaterialTheme.typography.labelMedium,
         fontSize = 10.sp,
+        maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(7.dp))
             .background(if (selected) CyberPalette.NeonCyan else CyberPalette.PanelElevated)
             .border(
                 1.dp,
                 if (selected) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
-                RoundedCornerShape(8.dp),
+                RoundedCornerShape(7.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
     )
 }

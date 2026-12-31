@@ -87,44 +87,47 @@ fun SignalPlotter(
     Column(
         modifier = modifier
             .background(CyberPalette.PanelSurface)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         if (onTogglePlotFullscreen != null || losses != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp),
+                    .padding(bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = when {
-                        showLossesPanel && losses != null -> "HALBLEITERVERLUSTE // JOULEON-CORE"
+                        showLossesPanel && losses != null -> "VERLUSTE & THERMIK"
                         isPlotFullscreen -> "PLOT // FULLSCREEN"
                         else -> "PLOT // SIGNAL"
                     },
                     color = CyberPalette.NeonCyan,
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     if (losses != null && onToggleLossesPanel != null) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     if (showLossesPanel) CyberPalette.NeonMagenta else CyberPalette.PanelElevated,
                                 )
                                 .border(
                                     1.dp,
                                     CyberPalette.NeonMagenta.copy(alpha = 0.75f),
-                                    RoundedCornerShape(8.dp),
+                                    RoundedCornerShape(7.dp),
                                 )
                                 .clickable(onClick = onToggleLossesPanel)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
@@ -132,13 +135,14 @@ fun SignalPlotter(
                                 imageVector = Icons.Rounded.Bolt,
                                 contentDescription = "Semiconductor losses",
                                 tint = if (showLossesPanel) CyberPalette.VoidBg else CyberPalette.NeonMagenta,
-                                modifier = Modifier.size(13.dp),
+                                modifier = Modifier.size(12.dp),
                             )
                             Text(
-                                text = "VERLUSTE ${SiFormat.format(losses.totalW, "W", 2)}",
+                                text = SiFormat.format(losses.totalW, "W", 2),
                                 color = if (showLossesPanel) CyberPalette.VoidBg else CyberPalette.NeonMagenta,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontSize = 10.sp,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -146,27 +150,28 @@ fun SignalPlotter(
                     if (onTogglePlotFullscreen != null) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     if (isPlotFullscreen) CyberPalette.NeonCyan else CyberPalette.PanelElevated,
                                 )
-                                .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                                .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
                                 .clickable(onClick = onTogglePlotFullscreen)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(
                                 imageVector = if (isPlotFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
                                 contentDescription = if (isPlotFullscreen) "Exit plot fullscreen" else "Show plot only",
                                 tint = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
-                                modifier = Modifier.size(13.dp),
+                                modifier = Modifier.size(12.dp),
                             )
                             Text(
                                 text = if (isPlotFullscreen) "SPLIT" else "NUR PLOT",
                                 color = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontSize = 10.sp,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -222,29 +227,60 @@ private fun SemiconductorLossBoard(
             .background(CyberPalette.VoidBg)
             .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp))
             .verticalScroll(rememberScrollState())
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        // Summary strip + T_j quick selector
+        // Thermal warning banner (e.g. thermal runaway or elevated T_j)
+        losses.warning?.let { warn ->
+            Text(
+                text = "⚠ $warn",
+                color = CyberPalette.ErrorRed,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CyberPalette.ErrorRed.copy(alpha = 0.14f))
+                    .border(1.dp, CyberPalette.ErrorRed.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+
+        // Summary strip + T_j quick selector (or coupled T_amb badge when thermal network is active)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TelemetryMini("P_SEMI", SiFormat.format(losses.totalW, "W", 2))
                 TelemetryMini("P_IN", SiFormat.format(losses.pSourcesW, "W", 2))
-                TelemetryMini("T_J", "${losses.tJC.toInt()} °C")
+                if (losses.coupled) {
+                    TelemetryMini("T_AMB", SiFormat.formatTempC(losses.tAmbientC ?: 25.0))
+                } else {
+                    TelemetryMini("T_J", "${losses.tJC.toInt()} °C")
+                }
             }
-            if (onSelectTj != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (losses.coupled) {
+                Text(
+                    text = "GEKOPPELT",
+                    color = CyberPalette.VoidBg,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 9.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CyberPalette.NeonMagenta)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            } else if (onSelectTj != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     listOf(25.0, 75.0, 100.0, 125.0).forEach { tj ->
                         val active = abs(selectedTj - tj) < 1.0
                         Text(
                             text = "${tj.toInt()}°",
                             color = if (active) CyberPalette.VoidBg else CyberPalette.TextSecondary,
                             style = MaterialTheme.typography.labelMedium,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (active) CyberPalette.NeonCyan else CyberPalette.PanelElevated)
@@ -254,7 +290,7 @@ private fun SemiconductorLossBoard(
                                     RoundedCornerShape(6.dp),
                                 )
                                 .clickable { onSelectTj(tj) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
                         )
                     }
                 }
@@ -278,7 +314,7 @@ private fun SemiconductorLossBoard(
                     .clip(RoundedCornerShape(8.dp))
                     .background(CyberPalette.PanelElevated)
                     .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
@@ -292,12 +328,30 @@ private fun SemiconductorLossBoard(
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 11.sp,
                     )
-                    Text(
-                        text = "Σ ${SiFormat.format(dev.totalW, "W", 2)}",
-                        color = CyberPalette.NeonCyan,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        dev.tJC?.let { tj ->
+                            val tempColor = when {
+                                tj >= 125.0 -> CyberPalette.ErrorRed
+                                tj >= 90.0 -> CyberPalette.NeonMagenta
+                                else -> CyberPalette.MatrixEmerald
+                            }
+                            Text(
+                                text = "T_j ${SiFormat.formatTempC(tj)}",
+                                color = tempColor,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        Text(
+                            text = "Σ ${SiFormat.format(dev.totalW, "W", 2)}",
+                            color = CyberPalette.NeonCyan,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
 
                 // Stacked proportional bar (conduction + switching)
@@ -306,7 +360,7 @@ private fun SemiconductorLossBoard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(7.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(CyberPalette.VoidBg),
                 ) {
@@ -314,7 +368,7 @@ private fun SemiconductorLossBoard(
                         Box(
                             modifier = Modifier
                                 .weight(condFrac)
-                                .height(8.dp)
+                                .height(7.dp)
                                 .background(CyberPalette.NeonCyan),
                         )
                     }
@@ -322,7 +376,7 @@ private fun SemiconductorLossBoard(
                         Box(
                             modifier = Modifier
                                 .weight(swFrac)
-                                .height(8.dp)
+                                .height(7.dp)
                                 .background(CyberPalette.NeonMagenta),
                         )
                     }

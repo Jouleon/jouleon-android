@@ -392,6 +392,53 @@ mod tests {
         assert!(q1.switching_w.abs() < 1e-9);
     }
 
+    /// Independent verification: `buck_thermal` couples Q1 and D1 on a shared heatsink
+    /// (RTH1=12 K/W, RTH2=18 K/W, RTH3=6 K/W, T_amb=40 C). In steady state:
+    ///   T_hs = T_amb + 6 * (P_Q1 + P_D1)
+    ///   T_j,Q1 = T_hs + 12 * P_Q1
+    ///   T_j,D1 = T_hs + 18 * P_D1
+    #[test]
+    fn buck_thermal_coupled_temperatures_satisfy_thermal_network() {
+        let tpl = templates::build_template(&TemplateRequest {
+            template: "buck_thermal".into(),
+            param_a: Some(24.0),
+            param_b: Some(12.0),
+            f_sw: Some(50_000.0),
+        });
+        assert!(tpl.ok);
+        let req = SimulationRequest {
+            circuit: tpl.circuit.unwrap(),
+            analysis: AnalysisKind::Transient {
+                t_stop: 2e-3,
+                max_points: 400,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "buck_thermal error: {:?}", resp.error);
+        let losses = resp.transient.unwrap().semiconductor_losses.unwrap();
+        assert!(losses.coupled);
+        assert_eq!(losses.t_ambient_c, Some(40.0));
+        let q1 = losses.devices.iter().find(|d| d.id == "Q1").unwrap();
+        let d1 = losses.devices.iter().find(|d| d.id == "D1").unwrap();
+        let t_hs = 40.0 + 6.0 * (q1.total_w + d1.total_w);
+        let expected_q1 = t_hs + 12.0 * q1.total_w;
+        let expected_d1 = t_hs + 18.0 * d1.total_w;
+        assert!(
+            (q1.t_j_c - expected_q1).abs() < 1e-3,
+            "Q1 T_j={} vs analytical {}",
+            q1.t_j_c,
+            expected_q1
+        );
+        assert!(
+            (d1.t_j_c - expected_d1).abs() < 1e-3,
+            "D1 T_j={} vs analytical {}",
+            d1.t_j_c,
+            expected_d1
+        );
+    }
+
     /// Missing ground is caught cleanly without panicking.
     #[test]
     fn missing_ground_returns_validation_error() {

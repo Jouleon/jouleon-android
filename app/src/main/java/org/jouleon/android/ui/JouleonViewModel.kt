@@ -64,6 +64,13 @@ data class CockpitUiState(
         get() = simulation?.transient?.semiconductorLosses?.devices
             ?.associate { it.id to it.totalW }
             .orEmpty()
+
+    /** Solved junction temperature in °C per component id (from coupled thermal network in jouleon-core). */
+    val deviceJunctionTempsC: Map<String, Double>
+        get() = simulation?.transient?.semiconductorLosses?.devices
+            ?.mapNotNull { dev -> dev.tJC?.let { dev.id to it } }
+            ?.toMap()
+            .orEmpty()
 }
 
 class JouleonViewModel : ViewModel() {

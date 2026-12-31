@@ -4,13 +4,17 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use jouleon_core::circuit::losses::{circuit_losses, DeviceSpec, SwitchModel};
+use jouleon_core::circuit::losses::{
+    circuit_losses, circuit_losses_coupled, DeviceSpec, SwitchModel,
+};
 use jouleon_core::circuit::waveform::decimate_min_max;
 use jouleon_core::circuit::{
     log_frequencies, AcSource, Circuit, Complex, ElementKind, NodeId, OpAmpModel, Pwm,
     SwitchingOptions, SwitchingResult, Waveform,
 };
+use jouleon_core::coupling::FixedPointOptions;
 use jouleon_core::losses::{DiodeParams, EnergyScaling, FreewheelData, MosfetParams};
+use jouleon_core::thermal::ThermalNetwork;
 
 use crate::model::{
     AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentKind, DcOutput, DeviceLossEntry,
@@ -98,6 +102,28 @@ pub fn build_core_circuit(spec: &CircuitSpec) -> Result<(Circuit, Vec<String>), 
         if id.is_empty() {
             return Err("component has an empty id".to_string());
         }
+        // Thermal-domain components live in ThermalNetwork, not in the electrical MNA matrix.
+        match &comp.kind {
+            ComponentKind::ThermalResistor { r_th } => {
+                if !(r_th.is_finite() && *r_th > 0.0) {
+                    return Err(format!("{id}.r_th must be finite and > 0 K/W"));
+                }
+                continue;
+            }
+            ComponentKind::ThermalCapacitor { c_th } => {
+                if !(c_th.is_finite() && *c_th > 0.0) {
+                    return Err(format!("{id}.c_th must be finite and > 0 J/K"));
+                }
+                continue;
+            }
+            ComponentKind::ThermalAmbient { t_amb_c } => {
+                if !(t_amb_c.is_finite() && *t_amb_c > -273.15) {
+                    return Err(format!("{id}.t_amb_c must be finite and > -273.15 °C"));
+                }
+                continue;
+            }
+            _ => {}
+        }
         let a = resolve(&comp.node_a, &mut circuit)?;
         let b = resolve(&comp.node_b, &mut circuit)?;
 
@@ -175,6 +201,9 @@ pub fn build_core_circuit(spec: &CircuitSpec) -> Result<(Circuit, Vec<String>), 
                     circuit.op_amp(id, a, b, [cp, cn]);
                 }
             }
+            ComponentKind::ThermalResistor { .. }
+            | ComponentKind::ThermalCapacitor { .. }
+            | ComponentKind::ThermalAmbient { .. } => {}
         }
     }
 
@@ -195,6 +224,9 @@ pub fn validate_circuit(spec: &CircuitSpec) -> ValidationReport {
     let mut warnings = Vec::new();
 
     for c in &spec.components {
+        if c.kind.is_thermal() {
+            continue;
+        }
         for raw in [&c.node_a, &c.node_b] {
             let n = normalize_net(raw);
             if n == "GND" {
@@ -649,8 +681,6 @@ fn compute_semiconductor_losses(
     } else {
         25.0
     };
-    let t_js = vec![t_j; devices.len()];
-
     // Average over the last whole switching periods inside the steady-state second half.
     let t_end = *res.times.last()?;
     let t_start = if let Some(f_sw) = f_sw_min {
@@ -665,6 +695,46 @@ fn compute_semiconductor_losses(
         return None;
     }
 
+    let thermal_resistors: Vec<(&str, &str, f64)> = spec
+        .components
+        .iter()
+        .filter_map(|c| match c.kind {
+            ComponentKind::ThermalResistor { r_th } => {
+                Some((c.node_a.as_str(), c.node_b.as_str(), r_th))
+            }
+            _ => None,
+        })
+        .collect();
+    let thermal_caps: Vec<(&str, f64)> = spec
+        .components
+        .iter()
+        .filter_map(|c| match c.kind {
+            ComponentKind::ThermalCapacitor { c_th } => Some((c.node_a.as_str(), c_th)),
+            _ => None,
+        })
+        .collect();
+    let ambient_opt = spec.components.iter().find_map(|c| match c.kind {
+        ComponentKind::ThermalAmbient { t_amb_c } => Some(t_amb_c),
+        _ => None,
+    });
+
+    if !thermal_resistors.is_empty() {
+        let t_amb = ambient_opt.unwrap_or(t_j);
+        if let Some(coupled) = solve_coupled_thermal(
+            circuit,
+            res,
+            (t_start, t_end),
+            &devices,
+            &kinds,
+            &thermal_resistors,
+            &thermal_caps,
+            t_amb,
+        ) {
+            return Some(coupled);
+        }
+    }
+
+    let t_js = vec![t_j; devices.len()];
     let cl = circuit_losses(circuit, res, (t_start, t_end), &devices, &t_js).ok()?;
     let entries = cl
         .devices
@@ -676,17 +746,182 @@ fn compute_semiconductor_losses(
             conduction_w: d.losses.conduction,
             switching_w: d.losses.switching,
             total_w: d.losses.total(),
+            t_j_c: t_j,
         })
         .collect();
 
     Some(SemiconductorLossOutput {
         window_s: cl.period,
         t_j_c: t_j,
+        coupled: false,
+        t_ambient_c: ambient_opt,
+        warning: None,
         total_w: cl.total(),
         p_sources_w: cl.power.p_sources,
         p_dissipated_w: cl.power.p_dissipated,
         devices: entries,
     })
+}
+
+fn is_ambient_node(name: &str) -> bool {
+    let t = name.trim();
+    t.eq_ignore_ascii_case("tamb")
+        || t.eq_ignore_ascii_case("t_amb")
+        || t.eq_ignore_ascii_case("ambient")
+        || t.eq_ignore_ascii_case("umgebung")
+        || is_ground(t)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_coupled_thermal(
+    circuit: &Circuit,
+    res: &SwitchingResult,
+    window: (f64, f64),
+    devices: &[DeviceSpec],
+    kinds: &[String],
+    thermal_resistors: &[(&str, &str, f64)],
+    thermal_caps: &[(&str, f64)],
+    t_ambient: f64,
+) -> Option<SemiconductorLossOutput> {
+    let mut node_index: HashMap<String, usize> = HashMap::new();
+    let mut get_node = |raw: &str| -> Option<usize> {
+        if is_ambient_node(raw) {
+            return None;
+        }
+        let key = raw.trim().to_uppercase();
+        let next = node_index.len();
+        Some(*node_index.entry(key).or_insert(next))
+    };
+
+    // Ensure every semiconductor device has a thermal node.
+    let mut device_nodes = Vec::with_capacity(devices.len());
+    for dev in devices {
+        let idx = get_node(&dev.name)?;
+        device_nodes.push(idx);
+    }
+
+    let mut edges = Vec::new();
+    for &(a, b, r_th) in thermal_resistors {
+        let na = get_node(a);
+        let nb = get_node(b);
+        if na != nb {
+            edges.push((na, nb, r_th));
+        }
+    }
+
+    let mut caps = Vec::new();
+    for &(a, c_th) in thermal_caps {
+        if let Some(na) = get_node(a) {
+            caps.push((na, c_th));
+        }
+    }
+
+    let mut net = ThermalNetwork::new(node_index.len());
+    for (na, nb, r_th) in edges {
+        net.add_resistance(na, nb, r_th).ok()?;
+    }
+    for (na, c_th) in caps {
+        net.add_capacitance(na, c_th).ok()?;
+    }
+
+    // If a semiconductor has no thermal resistor attached at all, add a gentle default R_th = 40 K/W
+    // to ambient so the thermal matrix stays non-singular while connected devices use exact values.
+    let mut has_path = vec![false; node_index.len()];
+    for &(a, b, _) in thermal_resistors {
+        if let Some(&idx) = node_index.get(&a.trim().to_uppercase()) {
+            has_path[idx] = true;
+        }
+        if let Some(&idx) = node_index.get(&b.trim().to_uppercase()) {
+            has_path[idx] = true;
+        }
+    }
+    for &dev_node in &device_nodes {
+        if !has_path[dev_node] {
+            net.add_resistance(Some(dev_node), None, 40.0).ok()?;
+        }
+    }
+
+    match circuit_losses_coupled(
+        circuit,
+        res,
+        window,
+        devices,
+        &net,
+        &device_nodes,
+        t_ambient,
+        &FixedPointOptions::default(),
+    ) {
+        Ok(tr) => {
+            let max_tj = tr.t_j.iter().copied().fold(t_ambient, f64::max);
+            let warning = if max_tj > 150.0 {
+                Some(format!(
+                    "Hohe Sperrschichttemperatur: max T_j = {max_tj:.1} °C"
+                ))
+            } else {
+                None
+            };
+            let entries = tr
+                .losses
+                .devices
+                .iter()
+                .zip(kinds)
+                .zip(&tr.t_j)
+                .map(|((d, kind), &tj)| DeviceLossEntry {
+                    id: d.name.clone(),
+                    kind: kind.clone(),
+                    conduction_w: d.losses.conduction,
+                    switching_w: d.losses.switching,
+                    total_w: d.losses.total(),
+                    t_j_c: tj,
+                })
+                .collect();
+
+            Some(SemiconductorLossOutput {
+                window_s: tr.losses.period,
+                t_j_c: max_tj,
+                coupled: true,
+                t_ambient_c: Some(t_ambient),
+                warning,
+                total_w: tr.losses.total(),
+                p_sources_w: tr.losses.power.p_sources,
+                p_dissipated_w: tr.losses.power.p_dissipated,
+                devices: entries,
+            })
+        }
+        Err(jouleon_core::Error::ThermalRunaway { device, t_j }) => {
+            let name = devices
+                .get(device)
+                .map(|d| d.name.as_str())
+                .unwrap_or("device");
+            let t_js = vec![t_ambient; devices.len()];
+            let cl = circuit_losses(circuit, res, window, devices, &t_js).ok()?;
+            let entries = cl
+                .devices
+                .iter()
+                .zip(kinds)
+                .map(|(d, kind)| DeviceLossEntry {
+                    id: d.name.clone(),
+                    kind: kind.clone(),
+                    conduction_w: d.losses.conduction,
+                    switching_w: d.losses.switching,
+                    total_w: d.losses.total(),
+                    t_j_c: t_ambient,
+                })
+                .collect();
+            Some(SemiconductorLossOutput {
+                window_s: cl.period,
+                t_j_c: t_j,
+                coupled: true,
+                t_ambient_c: Some(t_ambient),
+                warning: Some(format!("Thermal Runaway an {name} (>{t_j:.0} °C)!")),
+                total_w: cl.total(),
+                p_sources_w: cl.power.p_sources,
+                p_dissipated_w: cl.power.p_dissipated,
+                devices: entries,
+            })
+        }
+        Err(_) => None,
+    }
 }
 
 fn run_ac(
