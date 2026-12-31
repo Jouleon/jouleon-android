@@ -124,7 +124,7 @@ fun SchematicCanvas(
         modifier = modifier
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF0A1629), CyberPalette.VoidBg),
+                    colors = listOf(CyberPalette.PanelElevated.copy(alpha = 0.72f), CyberPalette.VoidBg),
                 ),
             ),
     ) {
@@ -310,7 +310,7 @@ private fun DrawScope.drawRoundedNetWires(
         val wireColor = when {
             net == "GND" -> CyberPalette.TextMuted
             isProbed -> CyberPalette.NeonCyan
-            else -> Color(0xFF2874A6)
+            else -> CyberPalette.WireBlue
         }
 
         val chains = chainSegments(segments)

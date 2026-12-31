@@ -57,14 +57,21 @@ import org.jouleon.android.ui.theme.CyberPalette
 import kotlin.math.abs
 import kotlin.math.log10
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material3.Icon
+
 /**
- * Futuristic cyber-oscilloscope and Bode signal plotter displaying results computed by `jouleon-core`.
+ * Futuristic oscilloscope and Bode signal plotter displaying results computed by `jouleon-core`.
  */
 @Composable
 fun SignalPlotter(
     simulation: SimulationResponse?,
     enabledTraces: Set<String>,
     onToggleTrace: (String) -> Unit,
+    isPlotFullscreen: Boolean = false,
+    onTogglePlotFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -72,6 +79,47 @@ fun SignalPlotter(
             .background(CyberPalette.PanelSurface)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
+        if (onTogglePlotFullscreen != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (isPlotFullscreen) "PLOT // FULLSCREEN" else "PLOT // SIGNAL",
+                    color = CyberPalette.NeonCyan,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 10.sp,
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isPlotFullscreen) CyberPalette.NeonCyan else CyberPalette.PanelElevated,
+                        )
+                        .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onTogglePlotFullscreen)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isPlotFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
+                        contentDescription = if (isPlotFullscreen) "Exit plot fullscreen" else "Show plot only",
+                        tint = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (isPlotFullscreen) "SPLIT" else "NUR PLOT",
+                        color = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+        }
         when {
             simulation == null -> EmptyPlotPlaceholder("AWAITING JOULEON-CORE SIMULATION")
             !simulation.ok -> EmptyPlotPlaceholder(

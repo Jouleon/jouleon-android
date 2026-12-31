@@ -47,11 +47,9 @@ import org.jouleon.android.ui.theme.CyberPalette
 import org.jouleon.android.voice.NanoStatus
 
 /**
- * Voice-first futuristic floating HUD:
- * - Pulsing reactive Voice Orb driven by microphone RMS amplitude
- * - Live streaming transcript + command feedback pill
- * - On-device photo import trigger (hook for future camera/sketch import)
- * - Quick voice phrase chips (zero form menus or keyboards)
+ * Voice-first floating HUD in Jouleon colors.
+ * Automatically compacts to a sleek single-row bar in landscape mode so Schematic (left)
+ * and Signal Plotter (right) retain maximum vertical room.
  */
 @Composable
 fun VoiceHudOverlay(
@@ -61,6 +59,7 @@ fun VoiceHudOverlay(
     transcript: String,
     feedbackMessage: String,
     nanoStatus: NanoStatus,
+    compact: Boolean = false,
     onVoiceOrbClick: () -> Unit,
     onPhotoImportClick: () -> Unit,
     onUndoClick: () -> Unit,
@@ -83,6 +82,92 @@ fun VoiceHudOverlay(
         label = "reactiveScale",
     )
 
+    val bannerText = when {
+        isListening && transcript.isNotBlank() -> "“$transcript”"
+        isListening -> "HÖRE ZU… SCHALTUNGSBEFEHL SPRECHEN"
+        isProcessing -> "ANALYSIERE LOKAL…"
+        feedbackMessage.isNotBlank() -> feedbackMessage
+        else -> "ORB TIPPEN ZUM SPRECHEN"
+    }
+    val bannerColor = when {
+        isListening -> CyberPalette.NeonCyan
+        isProcessing -> CyberPalette.PlasmaAmber
+        else -> CyberPalette.TextPrimary
+    }
+    val orbColor = when {
+        isListening -> CyberPalette.NeonMagenta
+        isProcessing -> CyberPalette.WireBlue
+        else -> CyberPalette.NeonCyan
+    }
+
+    if (compact) {
+        // Landscape compact single-row HUD bar
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .background(CyberPalette.PanelSurface)
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircleHudIcon(
+                icon = Icons.Rounded.CameraAlt,
+                contentDescription = "Photo schematic import",
+                tint = CyberPalette.PlasmaAmber,
+                borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
+                sizeDp = 38,
+                onClick = onPhotoImportClick,
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable(onClick = onVoiceOrbClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                VoiceOrbCanvas(orbColor, reactiveScale, 48)
+                Icon(
+                    imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = "Voice command",
+                    tint = orbColor,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CyberPalette.PanelElevated)
+                    .border(
+                        1.dp,
+                        if (isListening) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = bannerText,
+                    color = bannerColor,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            CircleHudIcon(
+                icon = Icons.AutoMirrored.Rounded.Undo,
+                contentDescription = "Undo",
+                tint = CyberPalette.TextPrimary,
+                borderColor = CyberPalette.BorderGlow,
+                sizeDp = 38,
+                onClick = onUndoClick,
+            )
+        }
+        return
+    }
+
+    // Portrait full HUD
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -94,25 +179,11 @@ fun VoiceHudOverlay(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Live transcript or latest command feedback banner
-        val bannerText = when {
-            isListening && transcript.isNotBlank() -> "“$transcript”"
-            isListening -> "LISTENING… SPEAK CIRCUIT COMMAND"
-            isProcessing -> "PARSING ON-DEVICE…"
-            feedbackMessage.isNotBlank() -> feedbackMessage
-            else -> "TAP ORB TO SPEAK"
-        }
-        val bannerColor = when {
-            isListening -> CyberPalette.NeonCyan
-            isProcessing -> CyberPalette.PlasmaAmber
-            else -> CyberPalette.TextPrimary
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(CyberPalette.PanelElevated.copy(alpha = 0.9f))
+                .background(CyberPalette.PanelElevated.copy(alpha = 0.92f))
                 .border(
                     width = 1.dp,
                     color = if (isListening) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
@@ -131,7 +202,6 @@ fun VoiceHudOverlay(
 
         Spacer(Modifier.height(6.dp))
 
-        // Spoken phrase examples (tappable as voice macros for hands-on demo / emulator use)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -163,30 +233,20 @@ fun VoiceHudOverlay(
 
         Spacer(Modifier.height(8.dp))
 
-        // Main control bar: Photo Import | Pulsing Voice Orb | Undo
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            // Photo import entry point (future multimodal schematic import)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(CyberPalette.PanelElevated)
-                        .border(1.dp, CyberPalette.PlasmaAmber.copy(alpha = 0.6f), CircleShape)
-                        .clickable(onClick = onPhotoImportClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CameraAlt,
-                        contentDescription = "Photo schematic import",
-                        tint = CyberPalette.PlasmaAmber,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                CircleHudIcon(
+                    icon = Icons.Rounded.CameraAlt,
+                    contentDescription = "Photo schematic import",
+                    tint = CyberPalette.PlasmaAmber,
+                    borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
+                    sizeDp = 44,
+                    onClick = onPhotoImportClick,
+                )
                 Text(
                     text = "PHOTO",
                     color = CyberPalette.TextMuted,
@@ -196,7 +256,6 @@ fun VoiceHudOverlay(
                 )
             }
 
-            // Center Holographic Voice Orb
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
@@ -204,38 +263,11 @@ fun VoiceHudOverlay(
                         .clickable(onClick = onVoiceOrbClick),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val orbColor = when {
-                        isListening -> CyberPalette.NeonMagenta
-                        isProcessing -> CyberPalette.PlasmaAmber
-                        else -> CyberPalette.NeonCyan
-                    }
-                    Canvas(modifier = Modifier.size(72.dp)) {
-                        val baseR = size.minDimension * 0.34f
-                        drawCircle(
-                            color = orbColor.copy(alpha = 0.14f),
-                            radius = (baseR * reactiveScale * 1.35f).coerceAtMost(size.minDimension * 0.5f),
-                        )
-                        drawCircle(
-                            color = orbColor.copy(alpha = 0.45f),
-                            radius = (baseR * reactiveScale * 1.08f).coerceAtMost(size.minDimension * 0.46f),
-                            style = Stroke(width = 2.2f),
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(orbColor.copy(alpha = 0.35f), CyberPalette.PanelElevated),
-                            ),
-                            radius = baseR,
-                        )
-                        drawCircle(
-                            color = orbColor,
-                            radius = baseR,
-                            style = Stroke(width = 2.6f),
-                        )
-                    }
+                    VoiceOrbCanvas(orbColor, reactiveScale, 72)
                     Icon(
                         imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
                         contentDescription = "Voice command",
-                        tint = if (isListening) CyberPalette.NeonMagenta else CyberPalette.NeonCyan,
+                        tint = orbColor,
                         modifier = Modifier.size(28.dp),
                     )
                 }
@@ -254,24 +286,15 @@ fun VoiceHudOverlay(
                 )
             }
 
-            // Quick Undo
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(CyberPalette.PanelElevated)
-                        .border(1.dp, CyberPalette.BorderGlow, CircleShape)
-                        .clickable(onClick = onUndoClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = "Undo",
-                        tint = CyberPalette.TextPrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                CircleHudIcon(
+                    icon = Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = "Undo",
+                    tint = CyberPalette.TextPrimary,
+                    borderColor = CyberPalette.BorderGlow,
+                    sizeDp = 44,
+                    onClick = onUndoClick,
+                )
                 Text(
                     text = "UNDO",
                     color = CyberPalette.TextMuted,
@@ -281,5 +304,59 @@ fun VoiceHudOverlay(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun VoiceOrbCanvas(orbColor: Color, reactiveScale: Float, sizeDp: Int) {
+    Canvas(modifier = Modifier.size(sizeDp.dp)) {
+        val baseR = size.minDimension * 0.34f
+        drawCircle(
+            color = orbColor.copy(alpha = 0.14f),
+            radius = (baseR * reactiveScale * 1.35f).coerceAtMost(size.minDimension * 0.5f),
+        )
+        drawCircle(
+            color = orbColor.copy(alpha = 0.48f),
+            radius = (baseR * reactiveScale * 1.08f).coerceAtMost(size.minDimension * 0.46f),
+            style = Stroke(width = 2.2f),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(orbColor.copy(alpha = 0.32f), CyberPalette.PanelElevated),
+            ),
+            radius = baseR,
+        )
+        drawCircle(
+            color = orbColor,
+            radius = baseR,
+            style = Stroke(width = 2.6f),
+        )
+    }
+}
+
+@Composable
+private fun CircleHudIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    borderColor: Color,
+    sizeDp: Int,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(CyberPalette.PanelElevated)
+            .border(1.dp, borderColor, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size((sizeDp * 0.46f).dp),
+        )
     }
 }

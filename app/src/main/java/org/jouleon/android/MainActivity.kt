@@ -1,11 +1,13 @@
 package org.jouleon.android
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +31,19 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         if (granted) {
             voiceController.startListening()
+        }
+    }
+
+    /** Fallback system speech dialog when headless SpeechRecognizer hits error 11/12/13. */
+    private val speechDialogLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val best = matches?.firstOrNull().orEmpty().trim()
+            if (best.isNotEmpty()) {
+                viewModel.onTranscriptReceived(best)
+            }
         }
     }
 
@@ -57,9 +72,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        voiceController = VoiceRecognizerController(this) { transcript ->
-            viewModel.onTranscriptReceived(transcript)
-        }
+        voiceController = VoiceRecognizerController(
+            context = this,
+            onFinalTranscript = { transcript ->
+                viewModel.onTranscriptReceived(transcript)
+            },
+            onFallbackToSystemDialog = { intent ->
+                runCatching { speechDialogLauncher.launch(intent) }
+            },
+        )
 
         setContent {
             val uiState by viewModel.uiState.collectAsState()

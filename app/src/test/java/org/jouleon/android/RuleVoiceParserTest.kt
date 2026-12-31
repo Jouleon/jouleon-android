@@ -74,4 +74,26 @@ class RuleVoiceParserTest {
         assertEquals("100 µF", SiFormat.format(100e-6, "F"))
         assertEquals("10 ms", SiFormat.format(0.01, "s"))
     }
+
+    @Test
+    fun normalizesRegionalSpeechLocalesToPreventError12() {
+        assertEquals(
+            "de-DE",
+            org.jouleon.android.voice.VoiceRecognizerController.normalizeSpeechLocale(
+                java.util.Locale.forLanguageTag("de-LI"),
+            ),
+        )
+        assertEquals(
+            "de-DE",
+            org.jouleon.android.voice.VoiceRecognizerController.normalizeSpeechLocale(
+                java.util.Locale.forLanguageTag("de-CH"),
+            ),
+        )
+        assertEquals(
+            "en-US",
+            org.jouleon.android.voice.VoiceRecognizerController.normalizeSpeechLocale(
+                java.util.Locale.forLanguageTag("en-GB"),
+            ),
+        )
+    }
 }

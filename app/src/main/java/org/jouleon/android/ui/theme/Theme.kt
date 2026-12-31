@@ -11,40 +11,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Cyber-oscilloscope dark color tokens for the futuristic Jouleon Android cockpit.
+ * Official Jouleon dark color palette derived from:
+ * - Jouleon brand mark (`assets/logo.svg`): slate navy `#2C3449`, warm ivory `#F5F1E6`, amber gold `#D0A14D`
+ * - Jouleon desktop/Flutter theme (`app.dart`): deep-orange accent `#E86A33`
+ * - Jouleon scientific plot traces (`line_plot.dart`): Okabe-Ito colorblind-safe series
  */
 object CyberPalette {
-    val VoidBg = Color(0xFF05080F)
-    val PanelSurface = Color(0xFF0A1120)
-    val PanelElevated = Color(0xFF101B30)
-    val GridLine = Color(0xFF132238)
-    val GridMajor = Color(0xFF1D3354)
-    val BorderGlow = Color(0xFF1F4068)
+    // Deep Jouleon Slate Navy surfaces
+    val VoidBg = Color(0xFF141926)
+    val PanelSurface = Color(0xFF1C2233)
+    val PanelElevated = Color(0xFF2C3449) // Exact Jouleon logo tile navy
+    val GridLine = Color(0xFF263047)
+    val GridMajor = Color(0xFF394664)
+    val BorderGlow = Color(0xFF425172)
 
-    val NeonCyan = Color(0xFF00F0FF)
-    val PlasmaAmber = Color(0xFFFFB800)
-    val MatrixEmerald = Color(0xFF00FF9D)
-    val NeonMagenta = Color(0xFFFF2E93)
-    val Ultraviolet = Color(0xFFA855F7)
+    // Official Jouleon Brand Accents
+    val NeonCyan = Color(0xFFD0A14D)       // Primary Jouleon Amber Gold (logo tail)
+    val PlasmaAmber = Color(0xFFF5F1E6)    // Jouleon Warm Ivory (logo curve)
+    val MatrixEmerald = Color(0xFF009E73)  // Jouleon Okabe-Ito Emerald Teal
+    val NeonMagenta = Color(0xFFE86A33)    // Jouleon Deep Orange (recording / switch accent)
+    val Ultraviolet = Color(0xFFCC79A7)    // Jouleon Okabe-Ito Mauve / Op-Amp
+    val WireBlue = Color(0xFF56B4E9)       // Jouleon Okabe-Ito Sky Blue
 
-    val TextPrimary = Color(0xFFE6F1FF)
-    val TextSecondary = Color(0xFF7B93B2)
-    val TextMuted = Color(0xFF475C78)
-    val ErrorRed = Color(0xFFFF4D6D)
+    val TextPrimary = Color(0xFFF5F1E6)    // Warm Ivory
+    val TextSecondary = Color(0xFFA6B1C9)
+    val TextMuted = Color(0xFF6E7B96)
+    val ErrorRed = Color(0xFFE5534B)
 
+    // Official Jouleon scientific plot palette (from jouleon-app line_plot.dart, dark-surface order)
     val TraceColors = listOf(
-        NeonCyan,
-        PlasmaAmber,
-        MatrixEmerald,
-        NeonMagenta,
-        Ultraviolet,
+        Color(0xFF56B4E9), // Sky Blue (primary V(OUT))
+        Color(0xFFD0A14D), // Jouleon Gold-Amber (V(IN) / reference)
+        Color(0xFF009E73), // Okabe-Ito Emerald Teal (currents)
+        Color(0xFFCC79A7), // Okabe-Ito Rose Magenta
+        Color(0xFFE86A33), // Jouleon Deep Orange
     )
 }
 
 private val JouleonDarkColors = darkColorScheme(
     primary = CyberPalette.NeonCyan,
     onPrimary = CyberPalette.VoidBg,
-    secondary = CyberPalette.PlasmaAmber,
+    secondary = CyberPalette.WireBlue,
     onSecondary = CyberPalette.VoidBg,
     tertiary = CyberPalette.MatrixEmerald,
     background = CyberPalette.VoidBg,

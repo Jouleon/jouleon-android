@@ -5,14 +5,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -29,11 +33,11 @@ import org.jouleon.android.ui.theme.CyberPalette
 import org.jouleon.android.voice.SpeechUiState
 
 /**
- * Slim futuristic cockpit screen:
- * - Top telemetry bar (engine status + SPLIT / SCHEMA / SCOPE view switcher)
- * - Upper viewport: Interactive holographic Schematic Viewer
- * - Lower viewport: Interactive cyber-oscilloscope / Bode Signal Plotter
- * - Bottom floating HUD: Voice-only Orb + Photo Import hook
+ * Slim Jouleon Android cockpit screen:
+ * - Official Jouleon logo + Jouleon slate-navy / amber-gold / ivory palette
+ * - Portrait SPLIT: Schematic (top) + Signal Plotter (bottom)
+ * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter (RIGHT) with compact voice bar
+ * - Prominent SPLIT | SCHEMA | PLOT buttons + direct "NUR PLOT" fullscreen toggle on the plotter
  */
 @Composable
 fun MainScreen(
@@ -48,101 +52,154 @@ fun MainScreen(
     onViewportChange: (ViewportMode) -> Unit,
     onDismissPhotoDialog: () -> Unit,
 ) {
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(CyberPalette.VoidBg)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Minimal futuristic header strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column {
-                Text(
-                    text = "JOULEON PULSE",
-                    color = CyberPalette.NeonCyan,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = if (uiState.isSimulating) "SOLVING IN JOULEON-CORE…" else uiState.coreVersion,
-                    color = CyberPalette.TextMuted,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 9.sp,
-                )
+        val isLandscape = maxWidth > maxHeight
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top bar with official Jouleon logo + SPLIT / SCHEMA / PLOT switcher
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = if (isLandscape) 4.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    JouleonLogoMark(modifier = Modifier.size(if (isLandscape) 26.dp else 30.dp))
+                    Column {
+                        Text(
+                            text = "JOULEON",
+                            color = CyberPalette.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (!isLandscape) {
+                            Text(
+                                text = if (uiState.isSimulating) "SOLVING IN JOULEON-CORE…" else uiState.coreVersion,
+                                color = CyberPalette.TextMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 9.sp,
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ViewportChip("SPLIT", uiState.viewportMode == ViewportMode.SPLIT) {
+                        onViewportChange(ViewportMode.SPLIT)
+                    }
+                    ViewportChip("SCHEMA", uiState.viewportMode == ViewportMode.SCHEMATIC) {
+                        onViewportChange(ViewportMode.SCHEMATIC)
+                    }
+                    ViewportChip("PLOT", uiState.viewportMode == ViewportMode.PLOT) {
+                        onViewportChange(ViewportMode.PLOT)
+                    }
+                }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ViewportChip("SPLIT", uiState.viewportMode == ViewportMode.SPLIT) {
-                    onViewportChange(ViewportMode.SPLIT)
+            HorizontalDivider(color = CyberPalette.BorderGlow.copy(alpha = 0.6f), thickness = 1.dp)
+
+            val togglePlotOnly: () -> Unit = {
+                val next = if (uiState.viewportMode == ViewportMode.PLOT) {
+                    ViewportMode.SPLIT
+                } else {
+                    ViewportMode.PLOT
                 }
-                ViewportChip("SCHEMA", uiState.viewportMode == ViewportMode.SCHEMATIC) {
-                    onViewportChange(ViewportMode.SCHEMATIC)
+                onViewportChange(next)
+            }
+
+            // Main viewport: Landscape = Schema LEFT + Plot RIGHT; Portrait = Schema TOP + Plot BOTTOM
+            if (isLandscape && uiState.viewportMode == ViewportMode.SPLIT) {
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    SchematicCanvas(
+                        circuit = uiState.circuit,
+                        probedTarget = uiState.probedTarget,
+                        nodeTelemetryVolts = uiState.nodeTelemetryVolts,
+                        onProbeSelected = onProbeSelected,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .weight(0.5f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(1.dp)
+                            .background(CyberPalette.NeonCyan.copy(alpha = 0.45f)),
+                    )
+                    SignalPlotter(
+                        simulation = uiState.simulation,
+                        enabledTraces = uiState.enabledTraces,
+                        onToggleTrace = onToggleTrace,
+                        isPlotFullscreen = false,
+                        onTogglePlotFullscreen = togglePlotOnly,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .weight(0.5f),
+                    )
                 }
-                ViewportChip("SCOPE", uiState.viewportMode == ViewportMode.PLOT) {
-                    onViewportChange(ViewportMode.PLOT)
+            } else {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    if (uiState.viewportMode != ViewportMode.PLOT) {
+                        SchematicCanvas(
+                            circuit = uiState.circuit,
+                            probedTarget = uiState.probedTarget,
+                            nodeTelemetryVolts = uiState.nodeTelemetryVolts,
+                            onProbeSelected = onProbeSelected,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.48f else 1f),
+                        )
+                    }
+
+                    if (uiState.viewportMode == ViewportMode.SPLIT) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(CyberPalette.NeonCyan.copy(alpha = 0.45f)),
+                        )
+                    }
+
+                    if (uiState.viewportMode != ViewportMode.SCHEMATIC) {
+                        SignalPlotter(
+                            simulation = uiState.simulation,
+                            enabledTraces = uiState.enabledTraces,
+                            onToggleTrace = onToggleTrace,
+                            isPlotFullscreen = uiState.viewportMode == ViewportMode.PLOT,
+                            onTogglePlotFullscreen = togglePlotOnly,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.52f else 1f),
+                        )
+                    }
                 }
             }
+
+            // Voice-first bottom HUD (compact single row in landscape)
+            VoiceHudOverlay(
+                isListening = speechState.isListening,
+                isProcessing = uiState.isProcessingVoice,
+                rmsDb = speechState.rmsDb,
+                transcript = speechState.partialTranscript,
+                feedbackMessage = speechState.errorMessage ?: uiState.feedbackMessage,
+                nanoStatus = uiState.nanoStatus,
+                compact = isLandscape,
+                onVoiceOrbClick = onVoiceOrbClick,
+                onPhotoImportClick = onPhotoImportClick,
+                onUndoClick = onUndoClick,
+                onQuickVoicePhrase = onQuickVoicePhrase,
+            )
         }
-
-        HorizontalDivider(color = CyberPalette.BorderGlow.copy(alpha = 0.6f), thickness = 1.dp)
-
-        // Main split / full viewport
-        Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (uiState.viewportMode != ViewportMode.PLOT) {
-                SchematicCanvas(
-                    circuit = uiState.circuit,
-                    probedTarget = uiState.probedTarget,
-                    nodeTelemetryVolts = uiState.nodeTelemetryVolts,
-                    onProbeSelected = onProbeSelected,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.48f else 1f),
-                )
-            }
-
-            if (uiState.viewportMode == ViewportMode.SPLIT) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(CyberPalette.NeonCyan.copy(alpha = 0.35f)),
-                )
-            }
-
-            if (uiState.viewportMode != ViewportMode.SCHEMATIC) {
-                SignalPlotter(
-                    simulation = uiState.simulation,
-                    enabledTraces = uiState.enabledTraces,
-                    onToggleTrace = onToggleTrace,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.52f else 1f),
-                )
-            }
-        }
-
-        // Voice-first bottom HUD
-        VoiceHudOverlay(
-            isListening = speechState.isListening,
-            isProcessing = uiState.isProcessingVoice,
-            rmsDb = speechState.rmsDb,
-            transcript = speechState.partialTranscript,
-            feedbackMessage = speechState.errorMessage ?: uiState.feedbackMessage,
-            nanoStatus = uiState.nanoStatus,
-            onVoiceOrbClick = onVoiceOrbClick,
-            onPhotoImportClick = onPhotoImportClick,
-            onUndoClick = onUndoClick,
-            onQuickVoicePhrase = onQuickVoicePhrase,
-        )
     }
 
-    // Photo import draft / info modal (experimental multimodal hook)
     if (uiState.photoDraft != null || uiState.photoDialogMessage != null) {
         AlertDialog(
             onDismissRequest = onDismissPhotoDialog,
@@ -189,14 +246,14 @@ private fun ViewportChip(label: String, selected: Boolean, onClick: () -> Unit) 
         style = MaterialTheme.typography.labelMedium,
         fontSize = 10.sp,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(if (selected) CyberPalette.NeonCyan else CyberPalette.PanelElevated)
             .border(
                 1.dp,
                 if (selected) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
-                RoundedCornerShape(6.dp),
+                RoundedCornerShape(8.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
     )
 }
