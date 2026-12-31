@@ -1,25 +1,15 @@
-# Jouleon Pulse (`jouleon-android`)
+# Jouleon Simple Schematic (`jouleon-android`)
 
-Slim, voice-first Android circuit simulator built with **Kotlin + Jetpack Compose**, **on-device Gemini Nano**, and **`jouleon-core`** (Rust JNI) for all physics calculations.
+Slim, voice-first Android circuit, closed-loop PI controller & electro-thermal simulator built with **Kotlin + Jetpack Compose**, **on-device Gemini Nano**, and **`jouleon-core`** (Rust JNI) for all physics calculations.
 
 ## Architecture
 
-- **Physics (`rust/jouleon-android-core`)**: Minimal Rust JNI library (`libjouleon_android_core.so`) pinning `jouleon-core` `v5.0.1`. Executes DC operating point, adaptive switching transient (`switching_transient`), linear AC Bode frequency sweeps (`ac_analysis`), M4 min/max waveform decimation, and parametric circuit templates in strict SI units.
+- **Physics (`rust/jouleon-android-core`)**: Minimal Rust JNI library (`libjouleon_android_core.so`) pinning `jouleon-core` `v5.0.1`. Executes DC operating point, adaptive switching transient (`switching_transient`), closed-loop PI control (`switching_transient_controlled`), linear AC Bode frequency sweeps (`ac_analysis`), coupled electro-thermal networks (`ThermalNetwork` + `circuit_losses_coupled`), M4 min/max waveform decimation, and parametric circuit templates in strict SI units.
 - **Voice AI (`app/.../voice`)**: Uses on-device **Gemini Nano** via ML Kit GenAI Prompt API (`com.google.mlkit:genai-prompt:1.0.0`) with zero cloud API tokens. Includes an instant offline German/English deterministic rule parser (`RuleVoiceParser`) as fallback on devices without AICore.
-- **Futuristic UI (`app/.../ui`)**:
-  - **Holographic Schematic Viewer** (`SchematicCanvas`): deterministic orthogonal auto-layout, glowing neon symbols, live photon flow animation, pan/zoom, live node voltage telemetry, and tap-to-probe.
-  - **Cyber-Oscilloscope & Bode Plotter** (`SignalPlotter`): glowing multi-trace transient waveforms with interactive touch crosshair cursor + RMS/Min/Max telemetry, logarithmic AC Bode magnitude/phase plots with `-3 dB` marker, and DC operating point cards.
-  - **Voice-First Floating HUD** (`VoiceHudOverlay`): reactive pulsing Voice Orb driven by live microphone RMS level plus an experimental on-device **Photo Schematic Import** hook (`PhotoSchematicImporter` using Gemini Nano multimodal `ImagePart`).
-
-## Example Voice Commands (DE / EN)
-
-- *"Baue einen Tiefpass mit 1 Kilohertz"* / *"Build a 2.5 kHz low-pass"*
-- *"Tiefsetzsteller 24 Volt auf 12 Volt"* / *"Buck 48V to 12V 100 kHz"*
-- *"RLC Schwingkreis 5 Kilohertz"*
-- *"Füge Widerstand R2 4,7 Kiloohm zwischen OUT und Masse ein"*
-- *"Setze C1 auf 47 Mikrofarad"*
-- *"Simuliere 10 Millisekunden"* / *"Zeige Bode-Diagramm"* / *"DC Arbeitspunkt"*
-- *"Nur Schaltplan"* / *"Nur Oszilloskop"* / *"Rückgängig"*
+- **UI (`app/.../ui`)**:
+  - **Schematic Viewer** (`SchematicCanvas`): deterministic orthogonal auto-layout, rounded futuristic symbols for all 16 electrical, control, and thermal components, pan/zoom, live node voltage & thermal telemetry, and tap-to-probe.
+  - **Oscilloscope, Bode Plotter & Loss/Thermal Panel** (`SignalPlotter`): multi-trace transient waveforms (including closed-loop `D(Q1)` duty cycle), interactive touch crosshair cursor + RMS/Min/Max telemetry, AC Bode plots, and coupled semiconductor losses & junction/node temperatures.
+  - **Voice-First HUD** (`VoiceHudOverlay`) & **16-Component Help Catalog** (`HelpSheet`).
 
 ## Build & Verification
 
@@ -31,8 +21,6 @@ scripts/build-rust.sh
 scripts/check.sh
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
-
 ## License
 
-AGPL-3.0-or-later (see [LICENSE](LICENSE)). All Rust and Android dependencies use permissive licences (MIT / Apache-2.0 / BSD / Zlib).
+Dual-licensed under **GNU AGPL-3.0-or-later** (with the Section 7 additional permission for Google ML Kit / Android AICore) or a **commercial licence** — see [LICENSING.md](LICENSING.md) and [LICENSE](LICENSE). Trademarks are covered by [TRADEMARKS.md](https://github.com/jouleon/jouleon/blob/main/TRADEMARKS.md).
