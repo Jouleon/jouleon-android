@@ -14,10 +14,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import org.jouleon.android.ui.AppLanguage
+import org.jouleon.android.ui.AppStrings
 import org.jouleon.android.ui.JouleonViewModel
+import org.jouleon.android.ui.LanguagePrefs
+import org.jouleon.android.ui.LocalAppStrings
 import org.jouleon.android.ui.MainScreen
 import org.jouleon.android.ui.theme.JouleonCyberTheme
 import org.jouleon.android.voice.VoiceRecognizerController
@@ -30,7 +35,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            voiceController.startListening()
+            voiceController.startListening(viewModel.uiState.value.language.speechLocale)
         }
     }
 
@@ -72,6 +77,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val initialLang = LanguagePrefs.load(this)
+        viewModel.onSelectLanguage(initialLang, announce = false)
+
         voiceController = VoiceRecognizerController(
             context = this,
             onFinalTranscript = { transcript ->
@@ -81,52 +89,60 @@ class MainActivity : ComponentActivity() {
                 runCatching { speechDialogLauncher.launch(intent) }
             },
         )
+        voiceController.setLanguage(initialLang)
 
         setContent {
             val uiState by viewModel.uiState.collectAsState()
             val speechState by voiceController.state.collectAsState()
 
-            JouleonCyberTheme {
-                MainScreen(
-                    uiState = uiState,
-                    speechState = speechState,
-                    onOpenCommandPopover = { prefill -> viewModel.onOpenCommandPopover(prefill) },
-                    onDismissCommandPopover = { viewModel.onDismissCommandPopover() },
-                    onCommandInputChange = { text -> viewModel.onCommandInputChange(text) },
-                    onSubmitCommand = { viewModel.onSubmitCommandInput() },
-                    onEditLastTranscript = { viewModel.onEditLastTranscript() },
-                    onVoiceOrbClick = {
-                        if (speechState.isListening) {
-                            voiceController.stopListening()
-                        } else {
-                            requestMicAndListen()
-                        }
-                    },
-                    onPhotoImportClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
-                    onUndoClick = { viewModel.onUndo() },
-                    onQuickVoicePhrase = { phrase -> viewModel.onTranscriptReceived(phrase) },
-                    onProbeSelected = { target -> viewModel.onProbeSelected(target) },
-                    onToggleDrawMode = { viewModel.onToggleDrawMode() },
-                    onNewEmptySchematic = { viewModel.onNewEmptySchematic() },
-                    onSelectDrawTool = { tool -> viewModel.onSelectDrawTool(tool) },
-                    onDrawGestureFinished = { start, end -> viewModel.onCanvasDrawGesture(start, end) },
-                    onDrawTap = { pt, hitId -> viewModel.onCanvasDrawTap(pt, hitId) },
-                    onSaveEditedComponent = { spec -> viewModel.onSaveEditedComponent(spec) },
-                    onRotateEditingComponent = { viewModel.onRotateEditingComponent() },
-                    onDeleteEditingComponent = { viewModel.onDeleteEditingComponent() },
-                    onDismissEditDialog = { viewModel.onDismissEditDialog() },
-                    onToggleTrace = { label -> viewModel.onToggleTrace(label) },
-                    onViewportChange = { mode -> viewModel.onViewportToggle(mode) },
-                    onToggleLossesPanel = { viewModel.onToggleLossesPanel() },
-                    onSelectJunctionTemp = { tj -> viewModel.onSelectJunctionTemp(tj) },
-                    onOpenHelp = { viewModel.onShowHelp(true) },
-                    onDismissHelp = { viewModel.onShowHelp(false) },
-                    onDismissPhotoDialog = { viewModel.dismissPhotoDialog() },
-                )
+            CompositionLocalProvider(LocalAppStrings provides AppStrings.forLanguage(uiState.language)) {
+                JouleonCyberTheme {
+                    MainScreen(
+                        uiState = uiState,
+                        speechState = speechState,
+                        onSelectLanguage = { lang: AppLanguage ->
+                            LanguagePrefs.save(this@MainActivity, lang)
+                            voiceController.setLanguage(lang)
+                            viewModel.onSelectLanguage(lang, announce = true)
+                        },
+                        onOpenCommandPopover = { prefill -> viewModel.onOpenCommandPopover(prefill) },
+                        onDismissCommandPopover = { viewModel.onDismissCommandPopover() },
+                        onCommandInputChange = { text -> viewModel.onCommandInputChange(text) },
+                        onSubmitCommand = { viewModel.onSubmitCommandInput() },
+                        onEditLastTranscript = { viewModel.onEditLastTranscript() },
+                        onVoiceOrbClick = {
+                            if (speechState.isListening) {
+                                voiceController.stopListening()
+                            } else {
+                                requestMicAndListen()
+                            }
+                        },
+                        onPhotoImportClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        onUndoClick = { viewModel.onUndo() },
+                        onQuickVoicePhrase = { phrase -> viewModel.onTranscriptReceived(phrase) },
+                        onProbeSelected = { target -> viewModel.onProbeSelected(target) },
+                        onToggleDrawMode = { viewModel.onToggleDrawMode() },
+                        onNewEmptySchematic = { viewModel.onNewEmptySchematic() },
+                        onSelectDrawTool = { tool -> viewModel.onSelectDrawTool(tool) },
+                        onDrawGestureFinished = { start, end -> viewModel.onCanvasDrawGesture(start, end) },
+                        onDrawTap = { pt, hitId -> viewModel.onCanvasDrawTap(pt, hitId) },
+                        onSaveEditedComponent = { spec -> viewModel.onSaveEditedComponent(spec) },
+                        onRotateEditingComponent = { viewModel.onRotateEditingComponent() },
+                        onDeleteEditingComponent = { viewModel.onDeleteEditingComponent() },
+                        onDismissEditDialog = { viewModel.onDismissEditDialog() },
+                        onToggleTrace = { label -> viewModel.onToggleTrace(label) },
+                        onViewportChange = { mode -> viewModel.onViewportToggle(mode) },
+                        onToggleLossesPanel = { viewModel.onToggleLossesPanel() },
+                        onSelectJunctionTemp = { tj -> viewModel.onSelectJunctionTemp(tj) },
+                        onOpenHelp = { viewModel.onShowHelp(true) },
+                        onDismissHelp = { viewModel.onShowHelp(false) },
+                        onDismissPhotoDialog = { viewModel.dismissPhotoDialog() },
+                    )
+                }
             }
         }
     }
@@ -137,7 +153,7 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            voiceController.startListening()
+            voiceController.startListening(viewModel.uiState.value.language.speechLocale)
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }

@@ -94,6 +94,8 @@ fun ComponentEditDialog(
         (base + availableNets).distinct().take(10)
     }
 
+    val s = LocalAppStrings.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CyberPalette.PanelSurface,
@@ -107,7 +109,7 @@ fun ComponentEditDialog(
             ) {
                 Column {
                     Text(
-                        text = "${component.id} bearbeiten",
+                        text = s.editTitle(component.id),
                         style = MaterialTheme.typography.titleMedium,
                         color = CyberPalette.TextPrimary,
                     )
@@ -142,10 +144,10 @@ fun ComponentEditDialog(
                     label = {
                         Text(
                             when (component.kind) {
-                                is ComponentKind.DeviceHeat -> "Halbleiter-ID (z. B. Q1, D1)"
-                                is ComponentKind.PiController -> "Sollwert V_ref"
-                                is ComponentKind.Mosfet, is ComponentKind.Switch -> "Schaltfrequenz f_sw"
-                                else -> "Wert"
+                                is ComponentKind.DeviceHeat -> s.fieldSemiconductorId
+                                is ComponentKind.PiController -> s.fieldPiSetpoint
+                                is ComponentKind.Mosfet, is ComponentKind.Switch -> s.fieldSwitchFreq
+                                else -> s.fieldValue
                             },
                         )
                     },
@@ -191,7 +193,7 @@ fun ComponentEditDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        listOf("dc" to "DC", "step" to "Sprung", "sine" to "Sinus", "pulse" to "Puls").forEach { (key, label) ->
+                        listOf("dc" to "DC", "step" to s.waveStep, "sine" to s.waveSine, "pulse" to s.wavePulse).forEach { (key, label) ->
                             val selected = waveformKind == key
                             Text(
                                 text = label,
@@ -219,7 +221,7 @@ fun ComponentEditDialog(
                             nodeAText = it.uppercase(Locale.ROOT)
                             activeNetField = 0
                         },
-                        label = { Text("Knoten A") },
+                        label = { Text(s.fieldNodeA) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier
@@ -232,7 +234,7 @@ fun ComponentEditDialog(
                             nodeBText = it.uppercase(Locale.ROOT)
                             activeNetField = 1
                         },
-                        label = { Text("Knoten B") },
+                        label = { Text(s.fieldNodeB) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier
@@ -276,10 +278,10 @@ fun ComponentEditDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onDelete) {
-                    Text("LÖSCHEN", color = CyberPalette.ErrorRed)
+                    Text(s.btnDeleteCaps, color = CyberPalette.ErrorRed)
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("ABBRECHEN", color = CyberPalette.TextSecondary)
+                    Text(s.btnCancelCaps, color = CyberPalette.TextSecondary)
                 }
             }
         },
@@ -302,7 +304,7 @@ fun ComponentEditDialog(
                     onSave(updated)
                 },
             ) {
-                Text("ÜBERNEHMEN", color = CyberPalette.NeonCyan)
+                Text(s.btnSaveCaps, color = CyberPalette.NeonCyan)
             }
         },
     )

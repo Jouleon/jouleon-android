@@ -13,32 +13,37 @@ import kotlin.math.round
  */
 enum class DrawTool(
     val shortLabel: String,
+    val shortLabelEn: String,
     val hintDe: String,
+    val hintEn: String,
     val kindKey: String? = null,
     val isThermal: Boolean = false,
     val isControl: Boolean = false,
 ) {
-    SELECT("WERT", "Bauteil antippen zum Bearbeiten (Wert, Knoten, Drehen)"),
-    WIRE("DRAHT", "Von Pin zu Pin ziehen, um Knoten elektrisch zu verbinden"),
-    GND("GND", "Pin oder Knoten antippen, um Masse (GND) zu setzen"),
-    RESISTOR("R", "Ziehen oder tippen: Widerstand (1 kΩ) platzieren", "resistor"),
-    CAPACITOR("C", "Ziehen oder tippen: Kondensator (10 µF) platzieren", "capacitor"),
-    INDUCTOR("L", "Ziehen oder tippen: Spule (100 µH) platzieren", "inductor"),
-    VOLTAGE_SOURCE("V", "Ziehen oder tippen: Spannungsquelle (12 V) platzieren", "voltage_source"),
-    CURRENT_SOURCE("I", "Ziehen oder tippen: Stromquelle (100 mA) platzieren", "current_source"),
-    DIODE("D", "Ziehen oder tippen: Diode (Vf 0.7 V) platzieren", "diode"),
-    MOSFET("Q", "Ziehen oder tippen: MOSFET (50 kHz) platzieren", "mosfet"),
-    PI_CONTROLLER("CTRL", "Ziehen oder tippen: PI-Regler (12 V) platzieren", "pi_controller", isControl = true),
-    THERMAL_RESISTOR("RTH", "Ziehen oder tippen: Kühlkörper / R_th (10 K/W)", "thermal_resistor", isThermal = true),
-    THERMAL_CAPACITOR("CTH", "Ziehen oder tippen: Wärmekapazität (2 J/K)", "thermal_capacitor", isThermal = true),
-    THERMAL_AMBIENT("TA", "Ziehen oder tippen: Umgebungstemperatur (25 °C)", "thermal_ambient", isThermal = true),
-    DEVICE_HEAT("DH", "Ziehen oder tippen: Halbleiterverluste P(Q1)", "device_heat", isThermal = true),
-    FIXED_TEMP("TF", "Ziehen oder tippen: Feste Temperatur (60 °C)", "fixed_temperature", isThermal = true),
-    HEAT_SOURCE("QH", "Ziehen oder tippen: Wärmequelle (5 W)", "heat_source", isThermal = true),
-    DELETE("LÖSCH", "Bauteil antippen zum Löschen"),
+    SELECT("WERT", "EDIT", "Bauteil antippen zum Bearbeiten (Wert, Knoten, Drehen)", "Tap a part to edit value, nodes, or rotate"),
+    WIRE("DRAHT", "WIRE", "Von Pin zu Pin ziehen, um Knoten elektrisch zu verbinden", "Drag from pin to pin to wire and merge nets"),
+    GND("GND", "GND", "Pin oder Knoten antippen, um Masse (GND) zu setzen", "Tap a pin to attach ground (GND)"),
+    RESISTOR("R", "R", "Ziehen oder tippen: Widerstand (1 kΩ) platzieren", "Drag or tap: place Resistor (1 kΩ)", "resistor"),
+    CAPACITOR("C", "C", "Ziehen oder tippen: Kondensator (10 µF) platzieren", "Drag or tap: place Capacitor (10 µF)", "capacitor"),
+    INDUCTOR("L", "L", "Ziehen oder tippen: Spule (100 µH) platzieren", "Drag or tap: place Inductor (100 µH)", "inductor"),
+    VOLTAGE_SOURCE("V", "V", "Ziehen oder tippen: Spannungsquelle (12 V) platzieren", "Drag or tap: place Voltage Source (12 V)", "voltage_source"),
+    CURRENT_SOURCE("I", "I", "Ziehen oder tippen: Stromquelle (100 mA) platzieren", "Drag or tap: place Current Source (100 mA)", "current_source"),
+    DIODE("D", "D", "Ziehen oder tippen: Diode (Vf 0.7 V) platzieren", "Drag or tap: place Diode (Vf 0.7 V)", "diode"),
+    MOSFET("Q", "Q", "Ziehen oder tippen: MOSFET (50 kHz) platzieren", "Drag or tap: place MOSFET (50 kHz)", "mosfet"),
+    PI_CONTROLLER("CTRL", "CTRL", "Ziehen oder tippen: PI-Regler (12 V) platzieren", "Drag or tap: place PI Controller (12 V)", "pi_controller", isControl = true),
+    THERMAL_RESISTOR("RTH", "RTH", "Ziehen oder tippen: Kühlkörper / R_th (10 K/W)", "Drag or tap: place Thermal Resistor (10 K/W)", "thermal_resistor", isThermal = true),
+    THERMAL_CAPACITOR("CTH", "CTH", "Ziehen oder tippen: Wärmekapazität (2 J/K)", "Drag or tap: place Heat Capacity (2 J/K)", "thermal_capacitor", isThermal = true),
+    THERMAL_AMBIENT("TA", "TA", "Ziehen oder tippen: Umgebungstemperatur (25 °C)", "Drag or tap: place Ambient Temp (25 °C)", "thermal_ambient", isThermal = true),
+    DEVICE_HEAT("DH", "DH", "Ziehen oder tippen: Halbleiterverluste P(Q1)", "Drag or tap: place Device Heat P(Q1)", "device_heat", isThermal = true),
+    FIXED_TEMP("TF", "TF", "Ziehen oder tippen: Feste Temperatur (60 °C)", "Drag or tap: place Fixed Temp (60 °C)", "fixed_temperature", isThermal = true),
+    HEAT_SOURCE("QH", "QH", "Ziehen oder tippen: Wärmequelle (5 W)", "Drag or tap: place Heat Source (5 W)", "heat_source", isThermal = true),
+    DELETE("LÖSCH", "DEL", "Bauteil antippen zum Löschen", "Tap a component to delete"),
     ;
 
     val isComponent: Boolean get() = kindKey != null
+
+    fun label(isEnglish: Boolean): String = if (isEnglish) shortLabelEn else shortLabel
+    fun hint(isEnglish: Boolean): String = if (isEnglish) hintEn else hintDe
 }
 
 data class CustomPinPlacement(

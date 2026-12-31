@@ -63,6 +63,7 @@ fun CommandPopoverDialog(
     onUseLastTranscript: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalAppStrings.current
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -94,7 +95,7 @@ fun CommandPopoverDialog(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "Befehl eingeben",
+                    text = s.popoverTitle,
                     color = CyberPalette.TextPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontSize = 14.sp,
@@ -102,7 +103,7 @@ fun CommandPopoverDialog(
                 )
                 if (!probedTarget.isNullOrBlank()) {
                     Text(
-                        text = "Ziel: $probedTarget",
+                        text = "${s.popoverTargetPrefix} $probedTarget",
                         color = CyberPalette.NeonCyan,
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 10.sp,
@@ -123,7 +124,7 @@ fun CommandPopoverDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Schließen",
+                        contentDescription = s.closeCd,
                         tint = CyberPalette.TextSecondary,
                         modifier = Modifier.size(15.dp),
                     )
@@ -133,9 +134,9 @@ fun CommandPopoverDialog(
             Spacer(Modifier.height(10.dp))
 
             val placeholderText = if (!probedTarget.isNullOrBlank()) {
-                "z. B. 4,7 kΩ (für $probedTarget) oder Tiefpass 1 kHz"
+                s.popoverPlaceholderForTarget(probedTarget)
             } else {
-                "z. B. Setze R1 auf 4,7 kΩ oder Buck mit Regler"
+                s.popoverPlaceholderDefault
             }
 
             OutlinedTextField(
@@ -156,7 +157,7 @@ fun CommandPopoverDialog(
                     if (commandInput.isNotEmpty()) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Leeren",
+                            contentDescription = s.clearCd,
                             tint = CyberPalette.TextSecondary,
                             modifier = Modifier
                                 .size(18.dp)
@@ -203,7 +204,7 @@ fun CommandPopoverDialog(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Letzter: “$lastTranscript”",
+                        text = "${s.popoverLastPrefix} “$lastTranscript”",
                         color = CyberPalette.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 11.sp,
@@ -221,14 +222,7 @@ fun CommandPopoverDialog(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                listOf(
-                    "Setze R1 auf 4,7 kΩ",
-                    "Thermisches Netz",
-                    "Tiefpass 1 kHz",
-                    "Buck mit Regler",
-                    "Neues Schema",
-                    "Bode-Diagramm",
-                ).forEach { chip ->
+                s.popoverQuickChips.forEach { chip ->
                     Text(
                         text = chip,
                         color = CyberPalette.TextSecondary,
@@ -252,7 +246,7 @@ fun CommandPopoverDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onDismiss) {
-                    Text("Abbrechen", color = CyberPalette.TextSecondary, fontSize = 12.sp)
+                    Text(s.popoverCancel, color = CyberPalette.TextSecondary, fontSize = 12.sp)
                 }
                 Button(
                     onClick = onSubmit,
@@ -271,7 +265,7 @@ fun CommandPopoverDialog(
                         modifier = Modifier.size(15.dp),
                     )
                     Spacer(Modifier.size(5.dp))
-                    Text("Ausführen", fontSize = 12.sp)
+                    Text(s.popoverRun, fontSize = 12.sp)
                 }
             }
         }

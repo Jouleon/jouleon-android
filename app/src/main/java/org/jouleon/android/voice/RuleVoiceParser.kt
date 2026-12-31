@@ -220,7 +220,7 @@ object RuleVoiceParser {
                 VoiceCommand.LoadTemplate("rlc_step", paramA = firstHz)
             }
             (lower.contains("buck") || lower.contains("tiefsetzsteller")) &&
-                (lower.contains("regl") || lower.contains("geregelt") || lower.contains("control")) -> {
+                (lower.contains("regl") || lower.contains("geregelt") || lower.contains("regulat") || lower.contains("control")) -> {
                 val volts = values.filter { it.second == "V" }.map { it.first }
                 VoiceCommand.LoadTemplate(
                     template = "buck_regulated",
@@ -276,13 +276,14 @@ object RuleVoiceParser {
         ) {
             return VoiceCommand.RunSimulation(mode = "ac")
         }
-        if (lower.contains("arbeitspunkt") || lower.contains("dc analyse") || lower.contains("dc-analyse") ||
-            lower.contains("gleichstrom") || lower == "dc"
+        if (lower.contains("arbeitspunkt") || lower.contains("operating point") ||
+            lower.contains("dc analyse") || lower.contains("dc-analyse") ||
+            lower.contains("dc analysis") || lower.contains("gleichstrom") || lower == "dc"
         ) {
             return VoiceCommand.RunSimulation(mode = "dc")
         }
-        if (lower.contains("simulier") || lower.contains("transient") || lower.contains("starte") ||
-            lower.contains("berechne") || lower.contains("run ")
+        if (lower.contains("simulier") || lower.contains("simulat") || lower.contains("transient") ||
+            lower.contains("starte") || lower.contains("berechne") || lower.contains("run ")
         ) {
             val tStop = SiFormat.parseValueWithUnit(raw)?.takeIf { it.second == "s" }?.first
             return VoiceCommand.RunSimulation(mode = "transient", tStop = tStop)

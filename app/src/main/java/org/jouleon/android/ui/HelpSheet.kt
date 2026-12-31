@@ -50,7 +50,7 @@ private data class ComponentCatalogEntry(
     val exampleCommand: String,
 )
 
-private val COMPONENT_CATALOG = listOf(
+private val COMPONENT_CATALOG_DE = listOf(
     ComponentCatalogEntry("R", "Widerstand", "Ω, kΩ, MΩ", CatalogDomain.ELECTRICAL, "Füge Widerstand R2 4,7 kΩ zwischen OUT und Masse ein"),
     ComponentCatalogEntry("C", "Kondensator", "pF, nF, µF, mF", CatalogDomain.ELECTRICAL, "Füge Kondensator 100 µF zwischen OUT und Masse ein"),
     ComponentCatalogEntry("L", "Spule / Induktivität", "nH, µH, mH, H", CatalogDomain.ELECTRICAL, "Füge Spule 47 µH zwischen IN und OUT ein"),
@@ -62,14 +62,33 @@ private val COMPONENT_CATALOG = listOf(
     ComponentCatalogEntry("U", "OpAmp / Verstärker", "Gain / Faktor", CatalogDomain.ELECTRICAL, "Verstärker Faktor 5"),
     ComponentCatalogEntry("CTRL", "PI-Regler (Closed-Loop)", "V_ref (V) → D(Q1) %", CatalogDomain.CONTROL, "Füge Regler 12 Volt ein"),
     ComponentCatalogEntry("RTH", "Wärmewiderstand / Kühlkörper", "K/W", CatalogDomain.THERMAL, "Füge Kühlkörper 10 K/W zwischen Q1 und TAMB ein"),
-    ComponentCatalogEntry("CTH", "Wärmekapazität", "J/K", CatalogDomain.THERMAL, "Füge thermische Kapazität 2,5 J/K zwischen HS und TAMB ein"),
+    ComponentCatalogEntry("CTH", "Wärmekapazität (2-Pin)", "J/K", CatalogDomain.THERMAL, "Füge thermische Kapazität 2,5 J/K zwischen HS und TAMB ein"),
     ComponentCatalogEntry("TA", "Umgebungstemperatur", "°C (Grad)", CatalogDomain.THERMAL, "Umgebungstemperatur 40 Grad"),
     ComponentCatalogEntry("DH", "Verluste des Halbleiters", "P(Q1 / D1) → Knoten", CatalogDomain.THERMAL, "Verluste von Q1 an HS"),
     ComponentCatalogEntry("TF", "Feste Temperatur / Kühlplatte", "°C (T_fix)", CatalogDomain.THERMAL, "Feste Temperatur 60 Grad an CP"),
-    ComponentCatalogEntry("QH", "Konstante Wärmequelle", "W (Watt)", CatalogDomain.THERMAL, "Wärmequelle 5 Watt an HS"),
+    ComponentCatalogEntry("QH", "Wärmequelle (2-Pin)", "W (Watt)", CatalogDomain.THERMAL, "Wärmequelle 5 Watt an HS"),
 )
 
-private val HELP_GROUPS = listOf(
+private val COMPONENT_CATALOG_EN = listOf(
+    ComponentCatalogEntry("R", "Resistor", "Ω, kΩ, MΩ", CatalogDomain.ELECTRICAL, "Add resistor R2 4.7 kOhm between OUT and GND"),
+    ComponentCatalogEntry("C", "Capacitor", "pF, nF, µF, mF", CatalogDomain.ELECTRICAL, "Add capacitor 100 uF between OUT and GND"),
+    ComponentCatalogEntry("L", "Inductor", "nH, µH, mH, H", CatalogDomain.ELECTRICAL, "Add inductor 47 uH between IN and OUT"),
+    ComponentCatalogEntry("V", "Voltage Source", "V, mV (DC/Sine/Pulse)", CatalogDomain.ELECTRICAL, "Add voltage source 24 V between IN and GND"),
+    ComponentCatalogEntry("I", "Current Source", "A, mA, µA", CatalogDomain.ELECTRICAL, "Add current source 100 mA between IN and GND"),
+    ComponentCatalogEntry("D", "Diode", "V_f (e.g. 0.7 V)", CatalogDomain.ELECTRICAL, "Add diode between SW and GND"),
+    ComponentCatalogEntry("S", "Ideal Switch", "R_on (Ω / mΩ)", CatalogDomain.ELECTRICAL, "Add switch between IN and SW"),
+    ComponentCatalogEntry("Q", "MOSFET (Losses)", "R_ds(on) (mΩ / Ω)", CatalogDomain.ELECTRICAL, "Add mosfet 20 mOhm between IN and SW"),
+    ComponentCatalogEntry("U", "Op-Amp / Amplifier", "Gain", CatalogDomain.ELECTRICAL, "Amplifier gain 5"),
+    ComponentCatalogEntry("CTRL", "PI Controller (Closed-Loop)", "V_ref (V) → D(Q1) %", CatalogDomain.CONTROL, "Add controller 12 V"),
+    ComponentCatalogEntry("RTH", "Thermal Resistor / Heatsink", "K/W", CatalogDomain.THERMAL, "Add thermal resistor 10 K/W between Q1 and TAMB"),
+    ComponentCatalogEntry("CTH", "Heat Capacity (2-Pin)", "J/K", CatalogDomain.THERMAL, "Add thermal capacitor 2.5 J/K between HS and TAMB"),
+    ComponentCatalogEntry("TA", "Ambient Temperature", "°C", CatalogDomain.THERMAL, "Ambient temperature 40 C"),
+    ComponentCatalogEntry("DH", "Semiconductor Losses", "P(Q1 / D1) → Node", CatalogDomain.THERMAL, "Device heat Q1 at HS"),
+    ComponentCatalogEntry("TF", "Fixed Temperature / Cold Plate", "°C (T_fix)", CatalogDomain.THERMAL, "Fixed temperature 60 C at CP"),
+    ComponentCatalogEntry("QH", "Heat Source (2-Pin)", "W (Watt)", CatalogDomain.THERMAL, "Heat source 5 W at HS"),
+)
+
+private val HELP_GROUPS_DE = listOf(
     CommandGroup(
         title = "1. Schaltungen (Templates)",
         description = "Komplette parametrische Schaltungen direkt aus jouleon-core laden:",
@@ -79,7 +98,7 @@ private val HELP_GROUPS = listOf(
             "Buck 24V auf 12V",
             "Buck mit Regler",
             "Buck mit Kühlkörper",
-            "Tiefsetzsteller 48V auf 12V 100 kHz",
+            "Thermisches Netz",
             "RLC Schwingkreis 5 kHz",
             "Bandpass 10 kHz",
             "Gleichrichter",
@@ -89,7 +108,7 @@ private val HELP_GROUPS = listOf(
     ),
     CommandGroup(
         title = "2. Regler & thermisches Netz",
-        description = "Geschlossener PI-Regler & thermische Netze (auch eigenständig als Aufheizkurve über Zeit via jouleon-core v5.1.0):",
+        description = "Geschlossener PI-Regler & thermische Netze (auch eigenständig als Aufheizkurve via jouleon-core v5.1.0):",
         examples = listOf(
             "Thermisches Netz",
             "Buck mit Regler",
@@ -104,7 +123,7 @@ private val HELP_GROUPS = listOf(
     ),
     CommandGroup(
         title = "3. Simulation, Verluste & Temperatur",
-        description = "Alle Berechnungen (Transiente, PI-Regelung, AC-Bode, DC, Verluste & gekoppelte Knoten-Temperaturen) laufen lokal in jouleon-core:",
+        description = "Alle Berechnungen (Transiente, PI-Regelung, AC-Bode, DC, Verluste & Temperaturen) laufen lokal in jouleon-core:",
         examples = listOf(
             "Simuliere 10 Millisekunden",
             "Zeige Bode-Diagramm",
@@ -115,7 +134,7 @@ private val HELP_GROUPS = listOf(
     ),
     CommandGroup(
         title = "4. Finger-Zeichnen, Text-Popover & Neu",
-        description = "Tippe oben auf „ZEICHNEN“ (ziehen/tippen, DRAHT, GND, WERT), „NEU“ für ein leeres Schema oder unten auf das Tastatur-Symbol für das schwebende Text-Popover (ohne den Bildschirm zu verkleinern):",
+        description = "Tippe oben auf „ZEICHNEN“ (ziehen/tippen, DRAHT, GND, WERT), „NEU“ für ein leeres Schema oder unten auf das Tastatur-Symbol für das schwebende Text-Popover:",
         examples = listOf(
             "Neues Schema",
             "Nur Schaltplan",
@@ -127,17 +146,81 @@ private val HELP_GROUPS = listOf(
     ),
 )
 
+private val HELP_GROUPS_EN = listOf(
+    CommandGroup(
+        title = "1. Circuit Templates",
+        description = "Load complete parametric circuits directly from jouleon-core:",
+        examples = listOf(
+            "Low-pass 1 kHz",
+            "High-pass 500 Hz",
+            "Buck 24V to 12V",
+            "Buck regulated",
+            "Buck thermal",
+            "Thermal network",
+            "RLC 5 kHz",
+            "Bandpass 10 kHz",
+            "Rectifier",
+            "Voltage divider 12 V",
+            "Amplifier gain 5",
+        ),
+    ),
+    CommandGroup(
+        title = "2. Controller & Thermal Network",
+        description = "Closed-loop PI controller & thermal networks (including standalone heating curves via jouleon-core v5.1.0):",
+        examples = listOf(
+            "Thermal network",
+            "Buck regulated",
+            "Add controller 12 V",
+            "Set CTRL1 to 15 V",
+            "Device heat Q1 at HS",
+            "Fixed temperature 60 C at CP",
+            "Heat source 5 W at HS",
+            "Add thermal resistor 10 K/W between Q1 and TAMB",
+            "Ambient temperature 45 C",
+        ),
+    ),
+    CommandGroup(
+        title = "3. Simulation, Losses & Temperature",
+        description = "All physics (transient, PI control, AC Bode, DC, losses & temperatures) runs locally inside jouleon-core:",
+        examples = listOf(
+            "Simulate 10 ms",
+            "Bode plot",
+            "DC operating point",
+            "Show losses",
+            "Junction temperature 100 C",
+        ),
+    ),
+    CommandGroup(
+        title = "4. Finger Drawing, Text Popover & New",
+        description = "Tap “DRAW” above (drag/tap parts, WIRE, GND, EDIT), “NEW” for a blank canvas, or the Keyboard icon below for the floating text popover:",
+        examples = listOf(
+            "New schematic",
+            "Schematic only",
+            "Plot only",
+            "Split view",
+            "Show OUT",
+            "Undo",
+        ),
+    ),
+)
+
 /**
- * Interactive Voice Command, Component Catalog & Gesture Help Dialog.
+ * Interactive Bilingual Voice Command, Component Catalog & Language Settings Help Dialog.
  * Every example command chip or component card can be tapped directly to execute it immediately.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HelpCommandDialog(
     coreVersion: String,
+    language: AppLanguage,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onSelectExample: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalAppStrings.current
+    val catalog = if (language == AppLanguage.EN) COMPONENT_CATALOG_EN else COMPONENT_CATALOG_DE
+    val groups = if (language == AppLanguage.EN) HELP_GROUPS_EN else HELP_GROUPS_DE
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CyberPalette.PanelSurface,
@@ -156,7 +239,7 @@ fun HelpCommandDialog(
                         color = CyberPalette.TextPrimary,
                     )
                     Text(
-                        text = "Alle 16 Bauteile & Sprachbefehle (zum Ausprobieren antippen)",
+                        text = s.helpSubtitle,
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 10.sp,
                         color = CyberPalette.TextSecondary,
@@ -172,21 +255,61 @@ fun HelpCommandDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Complete catalog of all 16 voice-controllable electrical, control & thermal components
+                // Language selector (Deutsch / English) — applies immediately to UI & Speech Recognition
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CyberPalette.PanelElevated)
+                        .border(1.dp, CyberPalette.PlasmaAmber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = s.helpLanguageLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
+                        color = CyberPalette.TextPrimary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            val selected = lang == language
+                            Text(
+                                text = lang.displayName,
+                                color = if (selected) CyberPalette.VoidBg else CyberPalette.TextSecondary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (selected) CyberPalette.NeonCyan else CyberPalette.VoidBg)
+                                    .border(
+                                        1.dp,
+                                        if (selected) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
+                                        RoundedCornerShape(7.dp),
+                                    )
+                                    .clickable { onSelectLanguage(lang) }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Complete catalog of all 16 electrical, control & thermal components
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Verfügbare Bauteile (${COMPONENT_CATALOG.size} Typen)",
+                        text = s.helpCatalogTitle,
                         style = MaterialTheme.typography.labelMedium,
                         color = CyberPalette.NeonCyan,
                         fontSize = 12.sp,
                     )
                     Text(
-                        text = "Elektrisch (Gold), Regler (Grün) & Thermisch (Orange):",
+                        text = s.helpCatalogSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = CyberPalette.TextSecondary,
                         fontSize = 11.sp,
                     )
-                    COMPONENT_CATALOG.forEach { entry ->
+                    catalog.forEach { entry ->
                         val accent = when (entry.domain) {
                             CatalogDomain.ELECTRICAL -> CyberPalette.NeonCyan
                             CatalogDomain.CONTROL -> CyberPalette.MatrixEmerald
@@ -245,7 +368,7 @@ fun HelpCommandDialog(
                     }
                 }
 
-                HELP_GROUPS.forEach { group ->
+                groups.forEach { group ->
                     HorizontalDivider(color = CyberPalette.BorderGlow.copy(alpha = 0.5f))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -292,7 +415,11 @@ fun HelpCommandDialog(
                 Spacer(Modifier.height(2.dp))
                 HorizontalDivider(color = CyberPalette.BorderGlow.copy(alpha = 0.5f))
                 Text(
-                    text = "Engine: $coreVersion · Sprachsteuerung lokal (Gemini Nano / Offline-Regeln) · Querformat: Schaltplan links, Plot rechts.",
+                    text = if (language == AppLanguage.EN) {
+                        "Engine: $coreVersion · On-device voice (Gemini Nano / Offline Rules) · Landscape: schematic left, plot right."
+                    } else {
+                        "Engine: $coreVersion · Sprachsteuerung lokal (Gemini Nano / Offline-Regeln) · Querformat: Schaltplan links, Plot rechts."
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = CyberPalette.TextMuted,
                     fontSize = 10.sp,
@@ -301,7 +428,7 @@ fun HelpCommandDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("SCHLIESSEN", color = CyberPalette.NeonCyan)
+                Text(s.helpClose.uppercase(), color = CyberPalette.NeonCyan)
             }
         },
     )

@@ -56,13 +56,14 @@ data class CockpitUiState(
     val customPlacements: Map<String, CustomPinPlacement> = emptyMap(),
     val customWires: List<CustomWire> = emptyList(),
     val editingComponent: ComponentSpec? = null,
+    val language: AppLanguage = AppLanguage.fromSystem(),
     val showLossesPanel: Boolean = false,
     val showHelpDialog: Boolean = false,
     val showCommandPopover: Boolean = false,
     val junctionTempC: Double = 25.0,
     val commandInput: String = "",
     val lastTranscript: String = "",
-    val feedbackMessage: String = "Befehl sprechen, Tastatur-Popover oder ZEICHNEN antippen",
+    val feedbackMessage: String = AppStrings.forLanguage(AppLanguage.fromSystem()).initialFeedback,
     val isProcessingVoice: Boolean = false,
     val isSimulating: Boolean = false,
     val nanoStatus: NanoStatus = NanoStatus.CHECKING,
@@ -278,9 +279,25 @@ class JouleonViewModel : ViewModel() {
         }
     }
 
+    fun onSelectLanguage(language: AppLanguage, announce: Boolean = true) {
+        val s = AppStrings.forLanguage(language)
+        _uiState.update { st ->
+            st.copy(
+                language = language,
+                feedbackMessage = if (announce) {
+                    if (language == AppLanguage.EN) "Language: English (Speech: en-US)" else "Sprache: Deutsch (Spracheingabe: de-DE)"
+                } else {
+                    s.initialFeedback
+                },
+            )
+        }
+    }
+
     fun onToggleDrawMode() {
         _uiState.update { st ->
             val entering = !st.isDrawMode
+            val s = AppStrings.forLanguage(st.language)
+            val isEn = st.language == AppLanguage.EN
             if (entering && st.circuit.components.isNotEmpty() && st.customPlacements.isEmpty()) {
                 val scene = SchematicLayout.layout(st.circuit)
                 val (placements, wires) = TouchSchematicEngine.snapshotPlacements(scene)
@@ -289,16 +306,16 @@ class JouleonViewModel : ViewModel() {
                     customPlacements = placements,
                     customWires = wires,
                     viewportMode = if (st.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else st.viewportMode,
-                    feedbackMessage = "Zeichenmodus aktiv — ${st.selectedTool.hintDe}",
+                    feedbackMessage = s.drawModeActive(st.selectedTool.hint(isEn)),
                 )
             } else {
                 st.copy(
                     isDrawMode = entering,
                     viewportMode = if (entering && st.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else st.viewportMode,
                     feedbackMessage = if (entering) {
-                        "Zeichenmodus aktiv — ${st.selectedTool.hintDe}"
+                        s.drawModeActive(st.selectedTool.hint(isEn))
                     } else {
-                        "Ansichtsmodus — tippen zum Proben, 2 Finger zum Zoomen"
+                        s.drawModeDone
                     },
                 )
             }
@@ -307,12 +324,13 @@ class JouleonViewModel : ViewModel() {
 
     fun onNewEmptySchematic() {
         val st = _uiState.value
+        val s = AppStrings.forLanguage(st.language)
         if (st.circuit.components.isNotEmpty()) {
             pushUndoSnapshot(st)
         }
         _uiState.update {
             it.copy(
-                circuit = CircuitSpec("Neues Schema", emptyList()),
+                circuit = CircuitSpec(if (st.language == AppLanguage.EN) "New Schematic" else "Neues Schema", emptyList()),
                 simulation = null,
                 showLossesPanel = false,
                 probedTarget = null,
@@ -321,17 +339,18 @@ class JouleonViewModel : ViewModel() {
                 isDrawMode = true,
                 selectedTool = DrawTool.VOLTAGE_SOURCE,
                 viewportMode = if (it.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else it.viewportMode,
-                feedbackMessage = "Leeres Schema — Quelle V, R, C wählen & per Finger zeichnen",
+                feedbackMessage = s.newEmptyFeedback,
             )
         }
     }
 
     fun onSelectDrawTool(tool: DrawTool) {
-        _uiState.update {
-            it.copy(
+        _uiState.update { st ->
+            val isEn = st.language == AppLanguage.EN
+            st.copy(
                 isDrawMode = true,
                 selectedTool = tool,
-                feedbackMessage = "${tool.shortLabel}: ${tool.hintDe}",
+                feedbackMessage = "${tool.label(isEn)}: ${tool.hint(isEn)}",
             )
         }
     }

@@ -11,6 +11,8 @@ import android.speech.SpeechRecognizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.jouleon.android.ui.AppLanguage
+import org.jouleon.android.ui.AppStrings
 import java.util.Locale
 
 data class SpeechUiState(
@@ -37,13 +39,18 @@ class VoiceRecognizerController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var retriedWithDefaultLocale = false
+    private var currentLanguage: AppLanguage = AppLanguage.fromSystem()
 
     private val _state = MutableStateFlow(SpeechUiState())
     val state: StateFlow<SpeechUiState> = _state.asStateFlow()
 
+    fun setLanguage(language: AppLanguage) {
+        currentLanguage = language
+    }
+
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
 
-    fun startListening(languageTag: String = normalizeSpeechLocale(Locale.getDefault())) {
+    fun startListening(languageTag: String = currentLanguage.speechLocale) {
         retriedWithDefaultLocale = false
         startInternal(languageTag)
     }
@@ -58,7 +65,7 @@ class VoiceRecognizerController(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             }
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Schaltungsbefehl sprechen…")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, AppStrings.forLanguage(currentLanguage).speechPrompt)
         }
 
     private fun startInternal(languageTag: String?) {
@@ -105,17 +112,18 @@ class VoiceRecognizerController(
                         }
                         stopListeningInternal()
                         _state.value = SpeechUiState(isListening = false)
-                        onFallbackToSystemDialog(buildSpeechIntent(normalizeSpeechLocale(Locale.getDefault())))
+                        onFallbackToSystemDialog(buildSpeechIntent(currentLanguage.speechLocale))
                         return
                     }
 
+                    val s = AppStrings.forLanguage(currentLanguage)
                     val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "Nichts erkannt – bitte erneut sprechen."
-                        SpeechRecognizer.ERROR_AUDIO -> "Mikrofon-Audiofehler."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mikrofon-Berechtigung fehlt."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Zeitüberschreitung beim Zuhören."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Spracherkennung beschäftigt – kurz warten."
-                        else -> "Sprachfehler ($error)"
+                        SpeechRecognizer.ERROR_NO_MATCH -> s.speechErrNoMatch
+                        SpeechRecognizer.ERROR_AUDIO -> s.speechErrAudio
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> s.speechErrPermission
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> s.speechErrTimeout
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> s.speechErrBusy
+                        else -> s.speechErrGeneric(error)
                     }
                     _state.value = SpeechUiState(isListening = false, errorMessage = msg)
                 }
