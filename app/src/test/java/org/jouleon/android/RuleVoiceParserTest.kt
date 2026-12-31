@@ -175,10 +175,17 @@ class RuleVoiceParserTest {
         assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("Neue Schaltung", empty))
         assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("New empty schematic", empty))
 
+        val thBare = RuleVoiceParser.parse("Thermisches Netz", empty)
+        assertTrue(thBare is VoiceCommand.LoadTemplate)
+        assertEquals("thermal_rc", (thBare as VoiceCommand.LoadTemplate).template)
+
         val th = RuleVoiceParser.parse("Thermisches Netz 15 Watt", empty)
         assertTrue(th is VoiceCommand.LoadTemplate)
         val thTpl = th as VoiceCommand.LoadTemplate
         assertEquals("thermal_rc", thTpl.template)
         assertEquals(15.0, thTpl.paramA!!, 1e-6)
+
+        val prompt = org.jouleon.android.voice.GeminiNanoParser().buildCompactPrompt("Thermisches Netz", empty)
+        assertTrue("Gemini Nano prompt must include thermal_rc", prompt.contains("thermal_rc"))
     }
 }
