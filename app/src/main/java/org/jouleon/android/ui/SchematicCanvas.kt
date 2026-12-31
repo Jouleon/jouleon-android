@@ -24,11 +24,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -45,18 +47,19 @@ import org.jouleon.android.layout.GridPoint
 import org.jouleon.android.layout.Orientation
 import org.jouleon.android.layout.PlacedComponent
 import org.jouleon.android.layout.SchematicLayout
+import org.jouleon.android.layout.WireSegment
+import org.jouleon.android.ui.FuturisticSymbols.drawComponentSymbol
+import org.jouleon.android.ui.FuturisticSymbols.drawRoundedGround
 import org.jouleon.android.ui.theme.CyberPalette
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * Futuristic holographic schematic viewer.
  *
- * Features neon vector symbols, animated photon flow along live nets, pinch/pan navigation,
- * live voltage telemetry tags from `jouleon-core`, and tap-to-probe selection.
+ * Features rounded-corner neon vector symbols ([FuturisticSymbols]), smooth filleted wire bends,
+ * animated photon flow along live nets, glassmorphic rounded voltage telemetry pills, pinch/pan
+ * navigation, and tap-to-probe selection.
  */
 @Composable
 fun SchematicCanvas(
@@ -138,7 +141,6 @@ fun SchematicCanvas(
                     detectTapGestures { tap ->
                         if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@detectTapGestures
                         val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan)
-                        // Check net badges first, then components.
                         val hitNet = scene.badges
                             .filterNot { it.isGround }
                             .minByOrNull { badge ->
@@ -178,54 +180,23 @@ fun SchematicCanvas(
 
             val fit = computeFitTransform(size, scene.width, scene.height, userScale, userPan)
 
-            // 1. Draw glowing Manhattan wires + animated photon particles
-            for (wire in scene.wires) {
-                val p1 = fit.toScreen(wire.start)
-                val p2 = fit.toScreen(wire.end)
-                val isProbed = probedTarget != null && probedTarget.equals(wire.net, ignoreCase = true)
-                val wireColor = when {
-                    wire.net == "GND" -> CyberPalette.TextMuted
-                    isProbed -> CyberPalette.NeonCyan
-                    else -> Color(0xFF2874A6)
-                }
+            // 1. Draw glowing rounded-corner wire paths + animated photon particles
+            drawRoundedNetWires(
+                wires = scene.wires,
+                fit = fit,
+                probedTarget = probedTarget,
+                flowPhase = flowPhase,
+            )
 
-                // Outer neon halo
-                drawLine(
-                    color = wireColor.copy(alpha = if (isProbed) 0.38f else 0.18f),
-                    start = p1,
-                    end = p2,
-                    strokeWidth = if (isProbed) 10f else 6f,
-                    cap = StrokeCap.Round,
-                )
-                // Core trace
-                drawLine(
-                    color = wireColor,
-                    start = p1,
-                    end = p2,
-                    strokeWidth = if (isProbed) 3.2f else 2.2f,
-                    cap = StrokeCap.Round,
-                )
-
-                // Animated signal photon along active (non-GND) wires
-                if (wire.net != "GND") {
-                    val px = p1.x + (p2.x - p1.x) * flowPhase
-                    val py = p1.y + (p2.y - p1.y) * flowPhase
-                    drawCircle(
-                        color = CyberPalette.NeonCyan.copy(alpha = 0.75f),
-                        radius = if (isProbed) 4.2f else 2.6f,
-                        center = Offset(px, py),
-                    )
-                }
-            }
-
-            // 2. Junction dots
+            // 2. Futuristic concentric junction vias
             for (j in scene.junctions) {
                 val pt = fit.toScreen(j)
-                drawCircle(CyberPalette.NeonCyan.copy(alpha = 0.3f), radius = 8f, center = pt)
-                drawCircle(CyberPalette.NeonCyan, radius = 4f, center = pt)
+                drawCircle(CyberPalette.NeonCyan.copy(alpha = 0.28f), radius = 9f, center = pt)
+                drawCircle(CyberPalette.VoidBg, radius = 5.2f, center = pt)
+                drawCircle(CyberPalette.NeonCyan, radius = 3.6f, center = pt)
             }
 
-            // 3. Components with crisp glowing vector symbols
+            // 3. Components with rounded futuristic neon symbols
             for (comp in scene.components) {
                 val isProbed = probedTarget != null && probedTarget.equals(comp.spec.id, ignoreCase = true)
                 drawPlacedComponent(
@@ -238,38 +209,59 @@ fun SchematicCanvas(
                 )
             }
 
-            // 4. Net badges & live telemetry voltage pills + GND symbol
+            // 4. Rounded glassmorphic net telemetry badges + rounded GND symbol
             for (badge in scene.badges) {
                 val pt = fit.toScreen(badge.position)
                 if (badge.isGround) {
-                    drawGroundSymbol(pt, fit.scale)
+                    drawRoundedGround(pt, fit.scale)
                 } else {
                     val isProbed = probedTarget != null && probedTarget.equals(badge.net, ignoreCase = true)
+                    val accent = if (isProbed) CyberPalette.NeonCyan else CyberPalette.PlasmaAmber
                     if (isProbed) {
                         drawCircle(
-                            color = CyberPalette.NeonCyan.copy(alpha = 0.25f * pulsePhase),
-                            radius = 18f,
+                            color = CyberPalette.NeonCyan.copy(alpha = 0.28f * pulsePhase),
+                            radius = 16f,
                             center = pt,
-                            style = Stroke(width = 2f),
+                            style = Stroke(width = 1.8f),
                         )
                     }
-                    drawCircle(
-                        color = if (isProbed) CyberPalette.NeonCyan else CyberPalette.PlasmaAmber,
-                        radius = 4.5f,
-                        center = pt,
-                    )
+                    drawCircle(CyberPalette.VoidBg, radius = 5.5f, center = pt)
+                    drawCircle(accent, radius = 3.8f, center = pt)
+
                     val voltage = nodeTelemetryVolts[badge.net]
                     val text = if (voltage != null) {
                         "${badge.net} · ${SiFormat.format(voltage, "V", 2)}"
                     } else {
                         badge.net
                     }
-                    badgePaint.color = if (isProbed) CyberPalette.NeonCyan.toArgb() else CyberPalette.PlasmaAmber.toArgb()
-                    badgePaint.textSize = (18f * fit.scale).coerceIn(16f, 26f)
+                    badgePaint.color = accent.toArgb()
+                    badgePaint.textSize = (17.5f * fit.scale).coerceIn(15f, 24f)
+
+                    val textW = badgePaint.measureText(text)
+                    val pillH = badgePaint.textSize + 10f
+                    val pillW = textW + 18f
+                    val pillCenterY = pt.y - (22f * fit.scale).coerceIn(18f, 32f)
+                    val pillTl = Offset(pt.x - pillW * 0.5f, pillCenterY - pillH * 0.5f)
+                    val pillR = CornerRadius(pillH * 0.5f, pillH * 0.5f)
+
+                    drawRoundRect(
+                        color = CyberPalette.PanelElevated.copy(alpha = 0.88f),
+                        topLeft = pillTl,
+                        size = Size(pillW, pillH),
+                        cornerRadius = pillR,
+                    )
+                    drawRoundRect(
+                        color = accent.copy(alpha = if (isProbed) 0.85f else 0.45f),
+                        topLeft = pillTl,
+                        size = Size(pillW, pillH),
+                        cornerRadius = pillR,
+                        style = Stroke(width = 1.4f),
+                    )
+
                     drawContext.canvas.nativeCanvas.drawText(
                         text,
                         pt.x,
-                        pt.y - (14f * fit.scale).coerceIn(12f, 24f),
+                        pillCenterY + badgePaint.textSize * 0.34f,
                         badgePaint,
                     )
                 }
@@ -297,6 +289,124 @@ fun SchematicCanvas(
             )
         }
     }
+}
+
+/**
+ * Joins connected wire segments per net into polylines and renders them with smooth rounded
+ * corner fillets (`cornerPathEffect`) plus glowing energy photons.
+ */
+private fun DrawScope.drawRoundedNetWires(
+    wires: List<WireSegment>,
+    fit: FitTransform,
+    probedTarget: String?,
+    flowPhase: Float,
+) {
+    val cornerRadius = (14f * fit.scale).coerceIn(8f, 22f)
+    val roundedEffect = PathEffect.cornerPathEffect(cornerRadius)
+
+    val byNet = wires.groupBy { it.net }
+    for ((net, segments) in byNet) {
+        val isProbed = probedTarget != null && probedTarget.equals(net, ignoreCase = true)
+        val wireColor = when {
+            net == "GND" -> CyberPalette.TextMuted
+            isProbed -> CyberPalette.NeonCyan
+            else -> Color(0xFF2874A6)
+        }
+
+        val chains = chainSegments(segments)
+        for (chain in chains) {
+            val path = Path()
+            chain.forEachIndexed { idx, gp ->
+                val pt = fit.toScreen(gp)
+                if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+            }
+            // Outer neon halo with rounded corners
+            drawPath(
+                path = path,
+                color = wireColor.copy(alpha = if (isProbed) 0.36f else 0.18f),
+                style = Stroke(
+                    width = if (isProbed) 10f else 6f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                    pathEffect = roundedEffect,
+                ),
+            )
+            // Crisp core trace with rounded corners
+            drawPath(
+                path = path,
+                color = wireColor,
+                style = Stroke(
+                    width = if (isProbed) 3.2f else 2.2f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                    pathEffect = roundedEffect,
+                ),
+            )
+        }
+
+        // Animated signal photons along active (non-GND) segments
+        if (net != "GND") {
+            for (wire in segments) {
+                val p1 = fit.toScreen(wire.start)
+                val p2 = fit.toScreen(wire.end)
+                val px = p1.x + (p2.x - p1.x) * flowPhase
+                val py = p1.y + (p2.y - p1.y) * flowPhase
+                drawCircle(
+                    color = CyberPalette.NeonCyan.copy(alpha = 0.25f),
+                    radius = if (isProbed) 8.5f else 5.5f,
+                    center = Offset(px, py),
+                )
+                drawCircle(
+                    color = CyberPalette.NeonCyan.copy(alpha = 0.85f),
+                    radius = if (isProbed) 4.0f else 2.5f,
+                    center = Offset(px, py),
+                )
+            }
+        }
+    }
+}
+
+private fun chainSegments(segments: List<WireSegment>): List<List<GridPoint>> {
+    val remaining = segments.toMutableList()
+    val chains = mutableListOf<List<GridPoint>>()
+    fun same(a: GridPoint, b: GridPoint) = hypot(a.x - b.x, a.y - b.y) < 1.5f
+
+    while (remaining.isNotEmpty()) {
+        val first = remaining.removeAt(0)
+        val chain = mutableListOf(first.start, first.end)
+        var extended = true
+        while (extended) {
+            extended = false
+            val iter = remaining.iterator()
+            while (iter.hasNext()) {
+                val seg = iter.next()
+                when {
+                    same(chain.last(), seg.start) -> {
+                        chain.add(seg.end)
+                        iter.remove()
+                        extended = true
+                    }
+                    same(chain.last(), seg.end) -> {
+                        chain.add(seg.start)
+                        iter.remove()
+                        extended = true
+                    }
+                    same(chain.first(), seg.end) -> {
+                        chain.add(0, seg.start)
+                        iter.remove()
+                        extended = true
+                    }
+                    same(chain.first(), seg.start) -> {
+                        chain.add(0, seg.end)
+                        iter.remove()
+                        extended = true
+                    }
+                }
+            }
+        }
+        chains += chain
+    }
+    return chains
 }
 
 private data class FitTransform(
@@ -329,21 +439,24 @@ private fun DrawScope.drawTelemetryGrid() {
     val step = 36f
     var x = 0f
     while (x < size.width) {
-        drawLine(CyberPalette.GridLine, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+        drawLine(CyberPalette.GridLine.copy(alpha = 0.7f), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
         x += step
     }
     var y = 0f
     while (y < size.height) {
-        drawLine(CyberPalette.GridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+        drawLine(CyberPalette.GridLine.copy(alpha = 0.7f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
         y += step
     }
-    // Corner HUD reticles
-    val corner = 16f
-    val bracketColor = CyberPalette.NeonCyan.copy(alpha = 0.45f)
-    drawLine(bracketColor, Offset(8f, 8f), Offset(8f + corner, 8f), 2f)
-    drawLine(bracketColor, Offset(8f, 8f), Offset(8f, 8f + corner), 2f)
-    drawLine(bracketColor, Offset(size.width - 8f, 8f), Offset(size.width - 8f - corner, 8f), 2f)
-    drawLine(bracketColor, Offset(size.width - 8f, 8f), Offset(size.width - 8f, 8f + corner), 2f)
+
+    // Subtle glowing rounded HUD viewport frame
+    val inset = 8f
+    drawRoundRect(
+        color = CyberPalette.NeonCyan.copy(alpha = 0.22f),
+        topLeft = Offset(inset, inset),
+        size = Size((size.width - inset * 2f).coerceAtLeast(1f), (size.height - inset * 2f).coerceAtLeast(1f)),
+        cornerRadius = CornerRadius(14f, 14f),
+        style = Stroke(width = 1.4f),
+    )
 }
 
 private fun DrawScope.drawPlacedComponent(
@@ -357,13 +470,6 @@ private fun DrawScope.drawPlacedComponent(
     val pA = fit.toScreen(comp.pinA)
     val pB = fit.toScreen(comp.pinB)
     val center = Offset((pA.x + pB.x) * 0.5f, (pA.y + pB.y) * 0.5f)
-    val dx = pB.x - pA.x
-    val dy = pB.y - pA.y
-    val len = hypot(dx, dy).coerceAtLeast(1f)
-    val ux = dx / len
-    val uy = dy / len
-    val nx = -uy
-    val ny = ux
 
     val accent = when {
         isProbed -> CyberPalette.NeonCyan
@@ -374,155 +480,31 @@ private fun DrawScope.drawPlacedComponent(
         else -> CyberPalette.NeonCyan
     }
 
-    val bodyHalf = (34f * fit.scale).coerceIn(22f, 52f)
-    val bodyStart = Offset(center.x - ux * bodyHalf, center.y - uy * bodyHalf)
-    val bodyEnd = Offset(center.x + ux * bodyHalf, center.y + uy * bodyHalf)
-
-    // Leads from pins to body
-    drawLine(accent.copy(alpha = 0.25f), pA, bodyStart, strokeWidth = 6f)
-    drawLine(accent, pA, bodyStart, strokeWidth = 2.4f)
-    drawLine(accent.copy(alpha = 0.25f), bodyEnd, pB, strokeWidth = 6f)
-    drawLine(accent, bodyEnd, pB, strokeWidth = 2.4f)
-
-    if (isProbed) {
-        drawCircle(
-            color = CyberPalette.NeonCyan.copy(alpha = 0.22f * pulsePhase),
-            radius = bodyHalf * 1.15f,
-            center = center,
-            style = Stroke(width = 2f),
-        )
-    }
-
-    val w = (13f * fit.scale).coerceIn(9f, 20f)
-    when (comp.spec.kind) {
-        is ComponentKind.Resistor -> {
-            // Sleek glowing IEC box + subtle inner zigzag highlight
-            val path = Path().apply {
-                moveTo(bodyStart.x + nx * w, bodyStart.y + ny * w)
-                lineTo(bodyEnd.x + nx * w, bodyEnd.y + ny * w)
-                lineTo(bodyEnd.x - nx * w, bodyEnd.y - ny * w)
-                lineTo(bodyStart.x - nx * w, bodyStart.y - ny * w)
-                close()
-            }
-            drawPath(path, color = accent.copy(alpha = 0.14f))
-            drawPath(path, color = accent.copy(alpha = 0.35f), style = Stroke(width = 6f, join = StrokeJoin.Round))
-            drawPath(path, color = accent, style = Stroke(width = 2.6f, join = StrokeJoin.Round))
-        }
-
-        is ComponentKind.Capacitor -> {
-            val gap = (6f * fit.scale).coerceIn(4f, 10f)
-            val plateW = w * 1.45f
-            val c1 = Offset(center.x - ux * gap, center.y - uy * gap)
-            val c2 = Offset(center.x + ux * gap, center.y + uy * gap)
-            drawLine(accent, bodyStart, c1, 2.4f)
-            drawLine(accent, c2, bodyEnd, 2.4f)
-            for (c in listOf(c1, c2)) {
-                val a = Offset(c.x - nx * plateW, c.y - ny * plateW)
-                val b = Offset(c.x + nx * plateW, c.y + ny * plateW)
-                drawLine(accent.copy(alpha = 0.35f), a, b, 7f, StrokeCap.Round)
-                drawLine(accent, a, b, 3.2f, StrokeCap.Round)
-            }
-        }
-
-        is ComponentKind.Inductor -> {
-            val coils = 4
-            val path = Path()
-            val step = (bodyHalf * 2f) / coils
-            for (i in 0 until coils) {
-                val s0 = -bodyHalf + i * step
-                val segPts = 12
-                for (k in 0..segPts) {
-                    val theta = PI * k / segPts
-                    val along = s0 + step * (0.5 - 0.5 * cos(theta)).toFloat()
-                    val perp = (sin(theta) * w * 1.15).toFloat()
-                    val px = center.x + ux * along + nx * perp
-                    val py = center.y + uy * along + ny * perp
-                    if (i == 0 && k == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                }
-            }
-            drawPath(path, color = accent.copy(alpha = 0.32f), style = Stroke(width = 7f, cap = StrokeCap.Round))
-            drawPath(path, color = accent, style = Stroke(width = 2.8f, cap = StrokeCap.Round))
-        }
-
-        is ComponentKind.VoltageSource, is ComponentKind.CurrentSource -> {
-            val r = (24f * fit.scale).coerceIn(18f, 34f)
-            drawCircle(accent.copy(alpha = 0.12f), radius = r, center = center)
-            drawCircle(accent.copy(alpha = 0.32f), radius = r, center = center, style = Stroke(width = 6f))
-            drawCircle(accent, radius = r, center = center, style = Stroke(width = 2.6f))
-            // Plus / minus polarity hint
-            val plusPt = Offset(center.x - ux * (r * 0.45f), center.y - uy * (r * 0.45f))
-            val minusPt = Offset(center.x + ux * (r * 0.45f), center.y + uy * (r * 0.45f))
-            val tick = r * 0.22f
-            drawLine(accent, Offset(plusPt.x - tick, plusPt.y), Offset(plusPt.x + tick, plusPt.y), 2.2f)
-            drawLine(accent, Offset(plusPt.x, plusPt.y - tick), Offset(plusPt.x, plusPt.y + tick), 2.2f)
-            drawLine(accent, Offset(minusPt.x - tick, minusPt.y), Offset(minusPt.x + tick, minusPt.y), 2.2f)
-        }
-
-        is ComponentKind.Diode -> {
-            val tri = Path().apply {
-                moveTo(bodyStart.x + nx * w, bodyStart.y + ny * w)
-                lineTo(bodyStart.x - nx * w, bodyStart.y - ny * w)
-                lineTo(bodyEnd.x, bodyEnd.y)
-                close()
-            }
-            drawPath(tri, color = accent.copy(alpha = 0.22f))
-            drawPath(tri, color = accent, style = Stroke(width = 2.6f, join = StrokeJoin.Round))
-            // Cathode bar
-            val barA = Offset(bodyEnd.x - nx * w * 1.1f, bodyEnd.y - ny * w * 1.1f)
-            val barB = Offset(bodyEnd.x + nx * w * 1.1f, bodyEnd.y + ny * w * 1.1f)
-            drawLine(accent, barA, barB, 3.2f, StrokeCap.Round)
-        }
-
-        is ComponentKind.Switch, is ComponentKind.Mosfet -> {
-            drawCircle(accent, radius = 4f, center = bodyStart)
-            drawCircle(accent, radius = 4f, center = bodyEnd)
-            // Angled glowing gate lever
-            val openTip = Offset(bodyEnd.x - nx * w * 1.2f, bodyEnd.y - ny * w * 1.2f)
-            drawLine(accent.copy(alpha = 0.35f), bodyStart, openTip, 7f, StrokeCap.Round)
-            drawLine(accent, bodyStart, openTip, 3f, StrokeCap.Round)
-        }
-
-        is ComponentKind.OpAmp -> {
-            val tri = Path().apply {
-                moveTo(bodyStart.x - nx * w * 1.6f, bodyStart.y - ny * w * 1.6f)
-                lineTo(bodyStart.x + nx * w * 1.6f, bodyStart.y + ny * w * 1.6f)
-                lineTo(bodyEnd.x, bodyEnd.y)
-                close()
-            }
-            drawPath(tri, color = accent.copy(alpha = 0.16f))
-            drawPath(tri, color = accent, style = Stroke(width = 2.6f, join = StrokeJoin.Round))
-        }
-    }
+    drawComponentSymbol(
+        kind = comp.spec.kind,
+        pinA = pA,
+        pinB = pB,
+        scale = fit.scale,
+        accent = accent,
+        isProbed = isProbed,
+        pulsePhase = pulsePhase,
+    )
 
     // Component ID & formatted SI value label
     val labelOffset = if (comp.orientation == Orientation.VERTICAL) {
-        Offset(center.x + (48f * fit.scale).coerceIn(36f, 66f), center.y - 4f)
+        Offset(center.x + (54f * fit.scale).coerceIn(40f, 74f), center.y - 4f)
     } else {
-        Offset(center.x, center.y - (26f * fit.scale).coerceIn(22f, 40f))
+        Offset(center.x, center.y - (32f * fit.scale).coerceIn(26f, 46f))
     }
-    labelPaint.textSize = (20f * fit.scale).coerceIn(18f, 28f)
-    valuePaint.textSize = (16f * fit.scale).coerceIn(14f, 22f)
+    labelPaint.textSize = (19.5f * fit.scale).coerceIn(17f, 27f)
+    valuePaint.textSize = (15.5f * fit.scale).coerceIn(14f, 21f)
     valuePaint.color = accent.toArgb()
 
     drawContext.canvas.nativeCanvas.drawText(comp.spec.id, labelOffset.x, labelOffset.y, labelPaint)
     drawContext.canvas.nativeCanvas.drawText(
         SiFormat.formatComponentValue(comp.spec.kind),
         labelOffset.x,
-        labelOffset.y + (19f * fit.scale).coerceIn(16f, 26f),
+        labelOffset.y + (18.5f * fit.scale).coerceIn(16f, 25f),
         valuePaint,
     )
-}
-
-private fun DrawScope.drawGroundSymbol(pt: Offset, scale: Float) {
-    val drop = (14f * scale).coerceIn(10f, 22f)
-    val base = Offset(pt.x, pt.y + drop)
-    val color = CyberPalette.MatrixEmerald
-    drawLine(color, pt, base, 2.4f)
-    val w1 = (16f * scale).coerceIn(11f, 24f)
-    val w2 = w1 * 0.62f
-    val w3 = w1 * 0.28f
-    val gap = (5f * scale).coerceIn(4f, 8f)
-    drawLine(color, Offset(base.x - w1, base.y), Offset(base.x + w1, base.y), 2.6f, StrokeCap.Round)
-    drawLine(color, Offset(base.x - w2, base.y + gap), Offset(base.x + w2, base.y + gap), 2.4f, StrokeCap.Round)
-    drawLine(color, Offset(base.x - w3, base.y + gap * 2f), Offset(base.x + w3, base.y + gap * 2f), 2.2f, StrokeCap.Round)
 }
