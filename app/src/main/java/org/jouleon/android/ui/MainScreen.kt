@@ -43,13 +43,18 @@ import org.jouleon.android.voice.SpeechUiState
  * Slim Jouleon Simple Schematic Android cockpit screen:
  * - Official Jouleon-S logo + Jouleon slate-navy / amber-gold / ivory palette
  * - Portrait SPLIT: Schematic (top) + Signal Plotter / Losses (bottom)
- * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact voice bar
- * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Voice + Gemini Nano
+ * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact command bar
+ * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Floating Text Popover + Voice + Gemini Nano
  */
 @Composable
 fun MainScreen(
     uiState: CockpitUiState,
     speechState: SpeechUiState,
+    onOpenCommandPopover: (prefillLast: Boolean) -> Unit,
+    onDismissCommandPopover: () -> Unit,
+    onCommandInputChange: (String) -> Unit,
+    onSubmitCommand: () -> Unit,
+    onEditLastTranscript: () -> Unit,
     onVoiceOrbClick: () -> Unit,
     onPhotoImportClick: () -> Unit,
     onUndoClick: () -> Unit,
@@ -246,7 +251,7 @@ fun MainScreen(
                 }
             }
 
-            // Voice-first bottom HUD (compact single row in landscape)
+            // Slim bottom HUD (keyboard button opens floating popover without shrinking viewports)
             VoiceHudOverlay(
                 isListening = speechState.isListening,
                 isProcessing = uiState.isProcessingVoice,
@@ -254,13 +259,27 @@ fun MainScreen(
                 transcript = speechState.partialTranscript,
                 feedbackMessage = speechState.errorMessage ?: uiState.feedbackMessage,
                 nanoStatus = uiState.nanoStatus,
+                lastTranscript = uiState.lastTranscript,
                 compact = isLandscape,
+                onOpenCommandPopover = onOpenCommandPopover,
                 onVoiceOrbClick = onVoiceOrbClick,
                 onPhotoImportClick = onPhotoImportClick,
                 onUndoClick = onUndoClick,
                 onQuickVoicePhrase = onQuickVoicePhrase,
             )
         }
+    }
+
+    if (uiState.showCommandPopover) {
+        CommandPopoverDialog(
+            commandInput = uiState.commandInput,
+            lastTranscript = uiState.lastTranscript,
+            probedTarget = uiState.probedTarget,
+            onCommandInputChange = onCommandInputChange,
+            onSubmit = onSubmitCommand,
+            onUseLastTranscript = onEditLastTranscript,
+            onDismiss = onDismissCommandPopover,
+        )
     }
 
     uiState.editingComponent?.let { comp ->

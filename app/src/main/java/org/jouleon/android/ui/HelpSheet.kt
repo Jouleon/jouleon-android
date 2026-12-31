@@ -113,8 +113,8 @@ private val HELP_GROUPS = listOf(
         ),
     ),
     CommandGroup(
-        title = "4. Finger-Zeichnen, Ansicht & Neu",
-        description = "Tippe oben im Schaltplan auf „ZEICHNEN“ (Bauteil ziehen/tippen, DRAHT von Pin zu Pin ziehen, GND setzen, WERT antippen) oder „NEU“ für ein leeres Schema:",
+        title = "4. Finger-Zeichnen, Text-Popover & Neu",
+        description = "Tippe oben auf „ZEICHNEN“ (ziehen/tippen, DRAHT, GND, WERT), „NEU“ für ein leeres Schema oder unten auf das Tastatur-Symbol für das schwebende Text-Popover (ohne den Bildschirm zu verkleinern):",
         examples = listOf(
             "Neues Schema",
             "Nur Schaltplan",

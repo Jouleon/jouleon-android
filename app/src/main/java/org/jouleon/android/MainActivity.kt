@@ -90,6 +90,11 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     uiState = uiState,
                     speechState = speechState,
+                    onOpenCommandPopover = { prefill -> viewModel.onOpenCommandPopover(prefill) },
+                    onDismissCommandPopover = { viewModel.onDismissCommandPopover() },
+                    onCommandInputChange = { text -> viewModel.onCommandInputChange(text) },
+                    onSubmitCommand = { viewModel.onSubmitCommandInput() },
+                    onEditLastTranscript = { viewModel.onEditLastTranscript() },
                     onVoiceOrbClick = {
                         if (speechState.isListening) {
                             voiceController.stopListening()

@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
@@ -47,9 +49,9 @@ import org.jouleon.android.ui.theme.CyberPalette
 import org.jouleon.android.voice.NanoStatus
 
 /**
- * Voice-first floating HUD in Jouleon colors.
- * Automatically compacts to a sleek single-row bar in landscape mode so Schematic (left)
- * and Signal Plotter (right) retain maximum vertical room.
+ * Slim bottom command HUD in Jouleon colors.
+ * Never reduces viewport space with an inline keyboard bar: tapping the Keyboard icon
+ * (or the status banner) opens [CommandPopoverDialog] floating over the schematic and plotter.
  */
 @Composable
 fun VoiceHudOverlay(
@@ -59,7 +61,9 @@ fun VoiceHudOverlay(
     transcript: String,
     feedbackMessage: String,
     nanoStatus: NanoStatus,
+    lastTranscript: String,
     compact: Boolean = false,
+    onOpenCommandPopover: (prefillLast: Boolean) -> Unit,
     onVoiceOrbClick: () -> Unit,
     onPhotoImportClick: () -> Unit,
     onUndoClick: () -> Unit,
@@ -87,7 +91,7 @@ fun VoiceHudOverlay(
         isListening -> "HÖRE ZU… SCHALTUNGSBEFEHL SPRECHEN"
         isProcessing -> "ANALYSIERE LOKAL…"
         feedbackMessage.isNotBlank() -> feedbackMessage
-        else -> "ORB TIPPEN ZUM SPRECHEN"
+        else -> "ORB SPRECHEN ODER TASTATUR TIPPEN"
     }
     val bannerColor = when {
         isListening -> CyberPalette.NeonCyan
@@ -99,42 +103,58 @@ fun VoiceHudOverlay(
         isProcessing -> CyberPalette.WireBlue
         else -> CyberPalette.NeonCyan
     }
+    val engineLabel = when (nanoStatus) {
+        NanoStatus.AVAILABLE -> "NANO"
+        NanoStatus.DOWNLOADING -> "LADEN…"
+        NanoStatus.DOWNLOADABLE -> "NANO"
+        NanoStatus.CHECKING -> "…"
+        NanoStatus.UNAVAILABLE -> "LOKAL"
+    }
 
     if (compact) {
-        // Landscape compact single-row HUD bar
+        // Landscape compact single-row HUD bar — zero extra height, keyboard button opens floating popover
         Row(
             modifier = modifier
                 .fillMaxWidth()
                 .background(CyberPalette.PanelSurface)
-                .padding(horizontal = 12.dp, vertical = 5.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CircleHudIcon(
                 icon = Icons.Rounded.CameraAlt,
                 contentDescription = "Photo schematic import",
                 tint = CyberPalette.PlasmaAmber,
                 borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
-                sizeDp = 38,
+                sizeDp = 34,
                 onClick = onPhotoImportClick,
+            )
+
+            CircleHudIcon(
+                icon = Icons.Rounded.Keyboard,
+                contentDescription = "Befehl tippen (Popover)",
+                tint = CyberPalette.NeonCyan,
+                borderColor = CyberPalette.NeonCyan.copy(alpha = 0.7f),
+                sizeDp = 34,
+                onClick = { onOpenCommandPopover(false) },
             )
 
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .clickable(onClick = onVoiceOrbClick),
                 contentAlignment = Alignment.Center,
             ) {
-                VoiceOrbCanvas(orbColor, reactiveScale, 48)
+                VoiceOrbCanvas(orbColor, reactiveScale, 44)
                 Icon(
                     imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
                     contentDescription = "Voice command",
                     tint = orbColor,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
 
-            Box(
+            Row(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
@@ -144,7 +164,10 @@ fun VoiceHudOverlay(
                         if (isListening) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
                         RoundedCornerShape(10.dp),
                     )
+                    .clickable { onOpenCommandPopover(lastTranscript.isNotBlank()) }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = bannerText,
@@ -152,6 +175,13 @@ fun VoiceHudOverlay(
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Befehl im Popover bearbeiten",
+                    tint = CyberPalette.TextSecondary,
+                    modifier = Modifier.size(14.dp),
                 )
             }
 
@@ -160,14 +190,14 @@ fun VoiceHudOverlay(
                 contentDescription = "Undo",
                 tint = CyberPalette.TextPrimary,
                 borderColor = CyberPalette.BorderGlow,
-                sizeDp = 38,
+                sizeDp = 34,
                 onClick = onUndoClick,
             )
         }
         return
     }
 
-    // Compact portrait HUD (keeps maximum height free for both Schematic and Signal Plotter)
+    // Compact portrait HUD — retains maximum room for Schematic + Signal Plotter
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -175,17 +205,20 @@ fun VoiceHudOverlay(
             .padding(horizontal = 10.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(9.dp))
                 .background(CyberPalette.PanelElevated)
                 .border(
                     width = 1.dp,
                     color = if (isListening) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                 )
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .clickable { onOpenCommandPopover(lastTranscript.isNotBlank()) }
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = bannerText,
@@ -194,6 +227,22 @@ fun VoiceHudOverlay(
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (lastTranscript.isNotBlank() && !isListening) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Letzten Befehl im Popover bearbeiten",
+                    tint = CyberPalette.TextSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = engineLabel,
+                color = if (nanoStatus == NanoStatus.AVAILABLE) CyberPalette.MatrixEmerald else CyberPalette.TextMuted,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 9.sp,
+                maxLines = 1,
             )
         }
 
@@ -211,7 +260,7 @@ fun VoiceHudOverlay(
                 "Buck mit Kühlkörper",
                 "Zeige Verluste",
                 "Bode-Diagramm",
-                "Feste Temperatur 60 Grad an CP",
+                "Neues Schema",
             ).forEach { phrase ->
                 Text(
                     text = "“$phrase”",
@@ -240,37 +289,31 @@ fun VoiceHudOverlay(
                 contentDescription = "Photo schematic import",
                 tint = CyberPalette.PlasmaAmber,
                 borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
-                sizeDp = 38,
+                sizeDp = 36,
                 onClick = onPhotoImportClick,
             )
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clickable(onClick = onVoiceOrbClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    VoiceOrbCanvas(orbColor, reactiveScale, 52)
-                    Icon(
-                        imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = "Voice command",
-                        tint = orbColor,
-                        modifier = Modifier.size(23.dp),
-                    )
-                }
-                val engineLabel = when (nanoStatus) {
-                    NanoStatus.AVAILABLE -> "GEMINI NANO"
-                    NanoStatus.DOWNLOADING -> "NANO LADEN…"
-                    NanoStatus.DOWNLOADABLE -> "NANO BEREIT"
-                    NanoStatus.CHECKING -> "NANO…"
-                    NanoStatus.UNAVAILABLE -> "LOKAL"
-                }
-                Text(
-                    text = engineLabel,
-                    color = if (nanoStatus == NanoStatus.AVAILABLE) CyberPalette.MatrixEmerald else CyberPalette.TextMuted,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 8.sp,
+            CircleHudIcon(
+                icon = Icons.Rounded.Keyboard,
+                contentDescription = "Befehl tippen (Popover)",
+                tint = CyberPalette.NeonCyan,
+                borderColor = CyberPalette.NeonCyan.copy(alpha = 0.75f),
+                sizeDp = 36,
+                onClick = { onOpenCommandPopover(false) },
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable(onClick = onVoiceOrbClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                VoiceOrbCanvas(orbColor, reactiveScale, 48)
+                Icon(
+                    imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = "Voice command",
+                    tint = orbColor,
+                    modifier = Modifier.size(22.dp),
                 )
             }
 
@@ -279,7 +322,7 @@ fun VoiceHudOverlay(
                 contentDescription = "Undo",
                 tint = CyberPalette.TextPrimary,
                 borderColor = CyberPalette.BorderGlow,
-                sizeDp = 38,
+                sizeDp = 36,
                 onClick = onUndoClick,
             )
         }
@@ -335,7 +378,7 @@ private fun CircleHudIcon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size((sizeDp * 0.46f).dp),
+            modifier = Modifier.size((sizeDp * 0.48f).dp),
         )
     }
 }

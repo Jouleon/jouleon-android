@@ -58,8 +58,11 @@ data class CockpitUiState(
     val editingComponent: ComponentSpec? = null,
     val showLossesPanel: Boolean = false,
     val showHelpDialog: Boolean = false,
+    val showCommandPopover: Boolean = false,
     val junctionTempC: Double = 25.0,
-    val feedbackMessage: String = "Sprachbefehl sprechen, ZEICHNEN antippen oder ? für Hilfe",
+    val commandInput: String = "",
+    val lastTranscript: String = "",
+    val feedbackMessage: String = "Befehl sprechen, Tastatur-Popover oder ZEICHNEN antippen",
     val isProcessingVoice: Boolean = false,
     val isSimulating: Boolean = false,
     val nanoStatus: NanoStatus = NanoStatus.CHECKING,
@@ -156,36 +159,74 @@ class JouleonViewModel : ViewModel() {
         }
     }
 
+    fun onOpenCommandPopover(prefillLast: Boolean = false) {
+        _uiState.update { st ->
+            st.copy(
+                showCommandPopover = true,
+                commandInput = if (prefillLast && st.lastTranscript.isNotBlank()) st.lastTranscript else st.commandInput,
+            )
+        }
+    }
+
+    fun onDismissCommandPopover() {
+        _uiState.update { it.copy(showCommandPopover = false) }
+    }
+
+    fun onCommandInputChange(text: String) {
+        _uiState.update { it.copy(commandInput = text) }
+    }
+
+    fun onSubmitCommandInput() {
+        val text = _uiState.value.commandInput.trim()
+        if (text.isEmpty()) return
+        _uiState.update { it.copy(showCommandPopover = false) }
+        onTranscriptReceived(text)
+    }
+
+    fun onEditLastTranscript() {
+        _uiState.update { st ->
+            if (st.lastTranscript.isBlank()) st else st.copy(commandInput = st.lastTranscript)
+        }
+    }
+
     fun onTranscriptReceived(transcript: String) {
+        val trimmed = transcript.trim()
+        if (trimmed.isEmpty()) return
         viewModelScope.launch {
             try {
-                _uiState.update { it.copy(isProcessingVoice = true) }
+                _uiState.update { it.copy(isProcessingVoice = true, lastTranscript = trimmed) }
                 val state = _uiState.value
                 val parsed = withContext(Dispatchers.Default) {
-                    val primary = nanoParser.parse(transcript, state.circuit)
-                    // Touch + Voice synergy: if a component is probed (e.g. R1) and the user speaks
-                    // only a value ("4,7 kΩ"), apply it directly to that probed component.
+                    val primary = nanoParser.parse(trimmed, state.circuit)
+                    // Touch + Voice/Text synergy: if a component is probed (e.g. R1) and the user
+                    // enters only a value ("4,7 kΩ"), apply it directly to that probed component.
                     if (primary.command is VoiceCommand.Unknown && state.probedTarget != null) {
                         val comp = state.circuit.components.find {
                             it.id.equals(state.probedTarget, ignoreCase = true)
                         }
-                        val valWithUnit = SiFormat.parseValueWithUnit(transcript)
+                        val valWithUnit = SiFormat.parseValueWithUnit(trimmed)
                         if (comp != null && valWithUnit != null) {
                             return@withContext primary.copy(
                                 command = VoiceCommand.SetValue(comp.id, valWithUnit.first, valWithUnit.second),
-                                engine = "TOUCH+VOICE",
+                                engine = "TOUCH+CMD",
                             )
                         }
                     }
                     primary
                 }
-                _uiState.update { it.copy(isProcessingVoice = false) }
+                _uiState.update {
+                    it.copy(
+                        isProcessingVoice = false,
+                        // If a spoken/typed command was not understood, keep it in the text box for 1-tap fixing.
+                        commandInput = if (parsed.command is VoiceCommand.Unknown) trimmed else "",
+                    )
+                }
                 applyVoiceCommand(parsed.command, parsed.engine)
             } catch (t: Throwable) {
                 _uiState.update {
                     it.copy(
                         isProcessingVoice = false,
-                        feedbackMessage = "Voice error: ${t.message ?: t::class.simpleName}",
+                        feedbackMessage = "Befehlsfehler: ${t.message ?: t::class.simpleName}",
                     )
                 }
             }
