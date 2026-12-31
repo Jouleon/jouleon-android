@@ -82,6 +82,7 @@ fun SignalPlotter(
     onSelectJunctionTemp: ((Double) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val s = LocalAppStrings.current
     val losses = simulation?.transient?.semiconductorLosses
 
     Column(
@@ -99,12 +100,12 @@ fun SignalPlotter(
             ) {
                 Text(
                     text = when {
-                        showLossesPanel && losses != null -> "VERLUSTE & THERMIK"
+                        showLossesPanel && losses != null -> s.plotHeaderLosses
                         simulation?.transient?.thermalTraces?.isNotEmpty() == true &&
-                            simulation.transient.nodeVoltages.isEmpty() -> "PLOT // THERMIK-TRANSIENTE"
-                        simulation?.transient?.controlActive == true -> "PLOT // PI-REGLER AKTIV"
-                        isPlotFullscreen -> "PLOT // FULLSCREEN"
-                        else -> "PLOT // SIGNAL"
+                            simulation.transient.nodeVoltages.isEmpty() -> s.plotHeaderThermal
+                        simulation?.transient?.controlActive == true -> s.plotHeaderPiActive
+                        isPlotFullscreen -> s.plotHeaderFullscreen
+                        else -> s.plotHeaderSignal
                     },
                     color = when {
                         simulation?.transient?.thermalTraces?.isNotEmpty() == true &&
@@ -141,7 +142,7 @@ fun SignalPlotter(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Bolt,
-                                contentDescription = "Semiconductor losses",
+                                contentDescription = s.plotHeaderLosses,
                                 tint = if (showLossesPanel) CyberPalette.VoidBg else CyberPalette.NeonMagenta,
                                 modifier = Modifier.size(12.dp),
                             )
@@ -170,12 +171,12 @@ fun SignalPlotter(
                         ) {
                             Icon(
                                 imageVector = if (isPlotFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
-                                contentDescription = if (isPlotFullscreen) "Exit plot fullscreen" else "Show plot only",
+                                contentDescription = if (isPlotFullscreen) s.btnSplit else s.btnPlotOnly,
                                 tint = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
                                 modifier = Modifier.size(12.dp),
                             )
                             Text(
-                                text = if (isPlotFullscreen) "SPLIT" else "NUR PLOT",
+                                text = if (isPlotFullscreen) s.btnSplit else s.btnPlotOnly,
                                 color = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontSize = 10.sp,
@@ -187,9 +188,9 @@ fun SignalPlotter(
             }
         }
         when {
-            simulation == null -> EmptyPlotPlaceholder("AWAITING JOULEON-CORE SIMULATION")
+            simulation == null -> EmptyPlotPlaceholder(s.awaitingSim)
             !simulation.ok -> EmptyPlotPlaceholder(
-                message = "SOLVER ERROR: ${simulation.error ?: "unknown"}",
+                message = "${s.solverErrorPrefix} ${simulation.error ?: "unknown"}",
                 isError = true,
             )
             showLossesPanel -> {
@@ -200,7 +201,7 @@ fun SignalPlotter(
                         onSelectTj = onSelectJunctionTemp,
                     )
                 } else {
-                    EmptyPlotPlaceholder("KEINE HALBLEITER (MOSFET / SCHALTER / DIODE) IN DER SCHALTUNG.\nSAGE Z. B. „BUCK 24V AUF 12V“ ODER „GLEICHRICHTER“.")
+                    EmptyPlotPlaceholder(s.noSemiconductorsMsg)
                 }
             }
             simulation.transient != null -> TransientOscilloscope(
@@ -217,7 +218,7 @@ fun SignalPlotter(
                 onToggleTrace = onToggleTrace,
             )
             simulation.dc != null -> DcTelemetryBoard(output = simulation.dc)
-            else -> EmptyPlotPlaceholder("NO WAVEFORM DATA")
+            else -> EmptyPlotPlaceholder(s.noWaveformData)
         }
     }
 }
@@ -228,6 +229,7 @@ private fun SemiconductorLossBoard(
     selectedTj: Double,
     onSelectTj: ((Double) -> Unit)?,
 ) {
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -271,7 +273,7 @@ private fun SemiconductorLossBoard(
             }
             if (losses.coupled) {
                 Text(
-                    text = "GEKOPPELT",
+                    text = s.badgeCoupled,
                     color = CyberPalette.VoidBg,
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 9.sp,
@@ -423,13 +425,13 @@ private fun SemiconductorLossBoard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Leitung: ${SiFormat.format(dev.conductionW, "W", 2)}",
+                        text = "${s.labelConduction} ${SiFormat.format(dev.conductionW, "W", 2)}",
                         color = CyberPalette.TextSecondary,
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 10.sp,
                     )
                     Text(
-                        text = "Schalt: ${SiFormat.format(dev.switchingW, "W", 2)}",
+                        text = "${s.labelSwitching} ${SiFormat.format(dev.switchingW, "W", 2)}",
                         color = CyberPalette.TextSecondary,
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 10.sp,
@@ -838,6 +840,7 @@ private fun ColumnScope.AcBodePlotter(
 
 @Composable
 private fun DcTelemetryBoard(output: DcOutput) {
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -847,7 +850,7 @@ private fun DcTelemetryBoard(output: DcOutput) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "DC OPERATING POINT // JOULEON-CORE",
+            text = s.dcBoardTitle,
             color = CyberPalette.MatrixEmerald,
             style = MaterialTheme.typography.labelMedium,
         )

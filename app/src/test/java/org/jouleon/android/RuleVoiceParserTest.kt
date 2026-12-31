@@ -188,4 +188,34 @@ class RuleVoiceParserTest {
         val prompt = org.jouleon.android.voice.GeminiNanoParser().buildCompactPrompt("Thermisches Netz", empty)
         assertTrue("Gemini Nano prompt must include thermal_rc", prompt.contains("thermal_rc"))
     }
+
+    @Test
+    fun allGermanAndEnglishQuickPhrasesParseWithoutUnknown() {
+        val de = org.jouleon.android.ui.AppStrings.DE
+        val en = org.jouleon.android.ui.AppStrings.EN
+
+        assertEquals(org.jouleon.android.ui.AppLanguage.EN, org.jouleon.android.ui.AppLanguage.DE.toggled())
+        assertEquals(org.jouleon.android.ui.AppLanguage.DE, org.jouleon.android.ui.AppLanguage.EN.toggled())
+        assertEquals("de-DE", org.jouleon.android.ui.AppLanguage.DE.speechLocale)
+        assertEquals("en-US", org.jouleon.android.ui.AppLanguage.EN.speechLocale)
+
+        val phrases = de.quickPhrases + en.quickPhrases + listOf(
+            "Simulate 10 ms",
+            "DC operating point",
+            "Junction temperature 100 C",
+            "Device heat Q1 at HS",
+            "Fixed temperature 60 C at CP",
+            "Heat source 5 W at HS",
+            "Add controller 12 V",
+            "Add resistor R2 4.7 kOhm between OUT and GND",
+            "Schematic only",
+            "Plot only",
+            "Split view",
+            "Undo",
+        )
+        for (phrase in phrases) {
+            val cmd = RuleVoiceParser.parse(phrase, empty)
+            assertTrue("Phrase '$phrase' must not parse as Unknown (got $cmd)", cmd !is VoiceCommand.Unknown)
+        }
+    }
 }

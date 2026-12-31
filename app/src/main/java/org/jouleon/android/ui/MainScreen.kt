@@ -50,6 +50,7 @@ import org.jouleon.android.voice.SpeechUiState
 fun MainScreen(
     uiState: CockpitUiState,
     speechState: SpeechUiState,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onOpenCommandPopover: (prefillLast: Boolean) -> Unit,
     onDismissCommandPopover: () -> Unit,
     onCommandInputChange: (String) -> Unit,
@@ -77,6 +78,8 @@ fun MainScreen(
     onDismissHelp: () -> Unit,
     onDismissPhotoDialog: () -> Unit,
 ) {
+    val s = LocalAppStrings.current
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -87,13 +90,13 @@ fun MainScreen(
         val isLandscape = maxWidth > maxHeight
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact single-line top bar: logo + title take remaining space so SPLIT|SCHEMA|PLOT|? never clip on narrow portrait phones
+            // Compact single-line top bar: logo + title take remaining space so SPLIT|SCHEMA|PLOT|DE/EN|? never clip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
@@ -102,7 +105,7 @@ fun MainScreen(
                 ) {
                     JouleonLogoMark(modifier = Modifier.size(26.dp))
                     Text(
-                        text = if (uiState.isSimulating) "SOLVING…" else "Jouleon Simple Schematic",
+                        text = if (uiState.isSimulating) s.solvingTitle else "Jouleon Simple Schematic",
                         color = CyberPalette.TextPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontSize = 13.sp,
@@ -115,15 +118,28 @@ fun MainScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    ViewportChip("SPLIT", uiState.viewportMode == ViewportMode.SPLIT) {
+                    ViewportChip(s.chipSplit, uiState.viewportMode == ViewportMode.SPLIT) {
                         onViewportChange(ViewportMode.SPLIT)
                     }
-                    ViewportChip("SCHEMA", uiState.viewportMode == ViewportMode.SCHEMATIC) {
+                    ViewportChip(s.chipSchema, uiState.viewportMode == ViewportMode.SCHEMATIC) {
                         onViewportChange(ViewportMode.SCHEMATIC)
                     }
-                    ViewportChip("PLOT", uiState.viewportMode == ViewportMode.PLOT) {
+                    ViewportChip(s.chipPlot, uiState.viewportMode == ViewportMode.PLOT) {
                         onViewportChange(ViewportMode.PLOT)
                     }
+                    Text(
+                        text = uiState.language.code,
+                        color = CyberPalette.PlasmaAmber,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(CyberPalette.PanelElevated)
+                            .border(1.dp, CyberPalette.PlasmaAmber.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                            .clickable { onSelectLanguage(uiState.language.toggled()) }
+                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                    )
                     Box(
                         modifier = Modifier
                             .size(26.dp)
@@ -135,7 +151,7 @@ fun MainScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                            contentDescription = "Hilfe & Sprachbefehle",
+                            contentDescription = s.helpCd,
                             tint = CyberPalette.NeonCyan,
                             modifier = Modifier.size(16.dp),
                         )
@@ -297,6 +313,8 @@ fun MainScreen(
     if (uiState.showHelpDialog) {
         HelpCommandDialog(
             coreVersion = uiState.coreVersion,
+            language = uiState.language,
+            onSelectLanguage = onSelectLanguage,
             onSelectExample = onQuickVoicePhrase,
             onDismiss = onDismissHelp,
         )
@@ -308,21 +326,21 @@ fun MainScreen(
             containerColor = CyberPalette.PanelElevated,
             titleContentColor = CyberPalette.NeonCyan,
             textContentColor = CyberPalette.TextPrimary,
-            title = { Text("Photo Schematic Draft (On-Device)") },
+            title = { Text(s.photoDialogTitle) },
             text = {
                 val draft = uiState.photoDraft
                 if (draft != null) {
                     val summary = buildString {
                         if (draft.components.isEmpty()) {
-                            appendLine("No clear circuit symbols detected in photo.")
+                            appendLine(s.photoNoSymbols)
                         } else {
-                            appendLine("Detected parts:")
+                            appendLine(s.photoDetectedParts)
                             draft.components.forEach { p ->
                                 appendLine("• ${p.id} (${p.kind}) ${p.label.orEmpty()} [${p.nets.joinToString("-")}]")
                             }
                         }
                         if (draft.questions.isNotEmpty()) {
-                            appendLine("\nOpen questions:")
+                            appendLine("\n${s.photoOpenQuestions}")
                             draft.questions.forEach { q -> appendLine("? $q") }
                         }
                     }

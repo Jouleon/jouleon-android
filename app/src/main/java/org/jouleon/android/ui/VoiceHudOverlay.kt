@@ -86,12 +86,14 @@ fun VoiceHudOverlay(
         label = "reactiveScale",
     )
 
+    val s = LocalAppStrings.current
+
     val bannerText = when {
         isListening && transcript.isNotBlank() -> "“$transcript”"
-        isListening -> "HÖRE ZU… SCHALTUNGSBEFEHL SPRECHEN"
-        isProcessing -> "ANALYSIERE LOKAL…"
+        isListening -> s.listeningBanner
+        isProcessing -> s.processingBanner
         feedbackMessage.isNotBlank() -> feedbackMessage
-        else -> "ORB SPRECHEN ODER TASTATUR TIPPEN"
+        else -> s.idleBanner
     }
     val bannerColor = when {
         isListening -> CyberPalette.NeonCyan
@@ -105,10 +107,10 @@ fun VoiceHudOverlay(
     }
     val engineLabel = when (nanoStatus) {
         NanoStatus.AVAILABLE -> "NANO"
-        NanoStatus.DOWNLOADING -> "LADEN…"
+        NanoStatus.DOWNLOADING -> s.engineLoading
         NanoStatus.DOWNLOADABLE -> "NANO"
         NanoStatus.CHECKING -> "…"
-        NanoStatus.UNAVAILABLE -> "LOKAL"
+        NanoStatus.UNAVAILABLE -> s.engineLocal
     }
 
     if (compact) {
@@ -123,7 +125,7 @@ fun VoiceHudOverlay(
         ) {
             CircleHudIcon(
                 icon = Icons.Rounded.CameraAlt,
-                contentDescription = "Photo schematic import",
+                contentDescription = s.photoImportCd,
                 tint = CyberPalette.PlasmaAmber,
                 borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
                 sizeDp = 34,
@@ -132,7 +134,7 @@ fun VoiceHudOverlay(
 
             CircleHudIcon(
                 icon = Icons.Rounded.Keyboard,
-                contentDescription = "Befehl tippen (Popover)",
+                contentDescription = s.keyboardPopoverCd,
                 tint = CyberPalette.NeonCyan,
                 borderColor = CyberPalette.NeonCyan.copy(alpha = 0.7f),
                 sizeDp = 34,
@@ -148,7 +150,7 @@ fun VoiceHudOverlay(
                 VoiceOrbCanvas(orbColor, reactiveScale, 44)
                 Icon(
                     imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = "Voice command",
+                    contentDescription = s.voiceCommandCd,
                     tint = orbColor,
                     modifier = Modifier.size(20.dp),
                 )
@@ -179,7 +181,7 @@ fun VoiceHudOverlay(
                 )
                 Icon(
                     imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Befehl im Popover bearbeiten",
+                    contentDescription = s.editLastCommandCd,
                     tint = CyberPalette.TextSecondary,
                     modifier = Modifier.size(14.dp),
                 )
@@ -187,7 +189,7 @@ fun VoiceHudOverlay(
 
             CircleHudIcon(
                 icon = Icons.AutoMirrored.Rounded.Undo,
-                contentDescription = "Undo",
+                contentDescription = s.undoCd,
                 tint = CyberPalette.TextPrimary,
                 borderColor = CyberPalette.BorderGlow,
                 sizeDp = 34,
@@ -232,7 +234,7 @@ fun VoiceHudOverlay(
             if (lastTranscript.isNotBlank() && !isListening) {
                 Icon(
                     imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Letzten Befehl im Popover bearbeiten",
+                    contentDescription = s.editLastCommandCd,
                     tint = CyberPalette.TextSecondary,
                     modifier = Modifier.size(14.dp),
                 )
@@ -254,15 +256,7 @@ fun VoiceHudOverlay(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            listOf(
-                "Tiefpass 1 kHz",
-                "Thermisches Netz",
-                "Buck mit Regler",
-                "Buck mit Kühlkörper",
-                "Zeige Verluste",
-                "Bode-Diagramm",
-                "Neues Schema",
-            ).forEach { phrase ->
+            s.quickPhrases.forEach { phrase ->
                 Text(
                     text = "“$phrase”",
                     color = CyberPalette.TextSecondary,
@@ -287,7 +281,7 @@ fun VoiceHudOverlay(
         ) {
             CircleHudIcon(
                 icon = Icons.Rounded.CameraAlt,
-                contentDescription = "Photo schematic import",
+                contentDescription = s.photoImportCd,
                 tint = CyberPalette.PlasmaAmber,
                 borderColor = CyberPalette.NeonCyan.copy(alpha = 0.55f),
                 sizeDp = 36,
@@ -296,7 +290,7 @@ fun VoiceHudOverlay(
 
             CircleHudIcon(
                 icon = Icons.Rounded.Keyboard,
-                contentDescription = "Befehl tippen (Popover)",
+                contentDescription = s.keyboardPopoverCd,
                 tint = CyberPalette.NeonCyan,
                 borderColor = CyberPalette.NeonCyan.copy(alpha = 0.75f),
                 sizeDp = 36,
@@ -312,7 +306,7 @@ fun VoiceHudOverlay(
                 VoiceOrbCanvas(orbColor, reactiveScale, 48)
                 Icon(
                     imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = "Voice command",
+                    contentDescription = s.voiceCommandCd,
                     tint = orbColor,
                     modifier = Modifier.size(22.dp),
                 )
@@ -320,7 +314,7 @@ fun VoiceHudOverlay(
 
             CircleHudIcon(
                 icon = Icons.AutoMirrored.Rounded.Undo,
-                contentDescription = "Undo",
+                contentDescription = s.undoCd,
                 tint = CyberPalette.TextPrimary,
                 borderColor = CyberPalette.BorderGlow,
                 sizeDp = 36,

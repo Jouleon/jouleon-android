@@ -458,6 +458,9 @@ fun SchematicCanvas(
             }
         }
 
+        val s = LocalAppStrings.current
+        val isEn = s.language == AppLanguage.EN
+
         // Top HUD bar + optional compact DrawTool palette
         Column(
             modifier = Modifier
@@ -481,7 +484,7 @@ fun SchematicCanvas(
                     modifier = Modifier.weight(1f),
                 )
 
-                // New empty schematic button ("NEU")
+                // New empty schematic button ("NEU" / "NEW")
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(7.dp))
@@ -494,19 +497,19 @@ fun SchematicCanvas(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "Neues leeres Schema",
+                        contentDescription = s.btnNewCd,
                         tint = CyberPalette.TextPrimary,
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
-                        text = "NEU",
+                        text = s.btnNew,
                         color = CyberPalette.TextPrimary,
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 9.sp,
                     )
                 }
 
-                // Toggle finger-touch Draw Mode ("ZEICHNEN" / "FERTIG")
+                // Toggle finger-touch Draw Mode ("ZEICHNEN"/"FERTIG" or "DRAW"/"DONE")
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(7.dp))
@@ -525,12 +528,12 @@ fun SchematicCanvas(
                 ) {
                     Icon(
                         imageVector = if (isDrawMode) Icons.Rounded.Check else Icons.Rounded.Draw,
-                        contentDescription = "Per Finger zeichnen",
+                        contentDescription = s.btnDrawCd,
                         tint = if (isDrawMode) CyberPalette.VoidBg else CyberPalette.NeonCyan,
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
-                        text = if (isDrawMode) "FERTIG" else "ZEICHNEN",
+                        text = if (isDrawMode) s.btnDone else s.btnDraw,
                         color = if (isDrawMode) CyberPalette.VoidBg else CyberPalette.NeonCyan,
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 9.sp,
@@ -554,7 +557,7 @@ fun SchematicCanvas(
                             else -> CyberPalette.NeonCyan
                         }
                         Text(
-                            text = tool.shortLabel,
+                            text = tool.label(isEn),
                             color = if (active) CyberPalette.VoidBg else accent,
                             style = MaterialTheme.typography.labelMedium,
                             fontSize = 10.sp,
@@ -575,11 +578,7 @@ fun SchematicCanvas(
 
         if (circuit.components.isEmpty()) {
             Text(
-                text = if (isDrawMode) {
-                    "FINGER-MODUS: BAUTEIL OBEN WÄHLEN & HIER ZIEHEN ODER TIPPEN"
-                } else {
-                    "LEERES SCHEMA — TIPPE „ZEICHNEN“ ODER SPRICH „TIEFPASS 1 KHZ“"
-                },
+                text = if (isDrawMode) s.emptyDrawHint else s.emptyViewHint,
                 color = CyberPalette.TextSecondary,
                 fontSize = 11.sp,
                 style = MaterialTheme.typography.labelMedium,
@@ -591,7 +590,7 @@ fun SchematicCanvas(
 
         if (isDrawMode) {
             Text(
-                text = "${selectedTool.shortLabel}: ${selectedTool.hintDe}",
+                text = "${selectedTool.label(isEn)}: ${selectedTool.hint(isEn)}",
                 color = CyberPalette.TextPrimary.copy(alpha = 0.92f),
                 fontSize = 9.sp,
                 maxLines = 1,
