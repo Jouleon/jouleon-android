@@ -12,10 +12,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jouleon.android.bridge.AnalysisKind
 import org.jouleon.android.bridge.CircuitSpec
+import org.jouleon.android.bridge.ComponentSpec
 import org.jouleon.android.bridge.JouleonNative
+import org.jouleon.android.bridge.SiFormat
 import org.jouleon.android.bridge.SimulationRequest
 import org.jouleon.android.bridge.SimulationResponse
 import org.jouleon.android.bridge.TemplateRequest
+import org.jouleon.android.layout.CustomPinPlacement
+import org.jouleon.android.layout.CustomWire
+import org.jouleon.android.layout.DrawTool
+import org.jouleon.android.layout.GridPoint
+import org.jouleon.android.layout.SchematicLayout
+import org.jouleon.android.layout.TouchSchematicEngine
 import org.jouleon.android.photo.PhotoImportResult
 import org.jouleon.android.photo.PhotoSchematicDraft
 import org.jouleon.android.photo.PhotoSchematicImporter
@@ -30,6 +38,12 @@ enum class ViewportMode {
     PLOT,
 }
 
+private data class EditorSnapshot(
+    val circuit: CircuitSpec,
+    val placements: Map<String, CustomPinPlacement>,
+    val wires: List<CustomWire>,
+)
+
 data class CockpitUiState(
     val circuit: CircuitSpec = CircuitSpec("Loading…", emptyList()),
     val analysis: AnalysisKind = AnalysisKind.Transient(tStop = 1e-3),
@@ -37,10 +51,15 @@ data class CockpitUiState(
     val enabledTraces: Set<String> = setOf("V(IN)", "V(OUT)"),
     val probedTarget: String? = "OUT",
     val viewportMode: ViewportMode = ViewportMode.SPLIT,
+    val isDrawMode: Boolean = false,
+    val selectedTool: DrawTool = DrawTool.RESISTOR,
+    val customPlacements: Map<String, CustomPinPlacement> = emptyMap(),
+    val customWires: List<CustomWire> = emptyList(),
+    val editingComponent: ComponentSpec? = null,
     val showLossesPanel: Boolean = false,
     val showHelpDialog: Boolean = false,
     val junctionTempC: Double = 25.0,
-    val feedbackMessage: String = "Sprachbefehl sprechen oder ? für Hilfe tippen",
+    val feedbackMessage: String = "Sprachbefehl sprechen, ZEICHNEN antippen oder ? für Hilfe",
     val isProcessingVoice: Boolean = false,
     val isSimulating: Boolean = false,
     val nanoStatus: NanoStatus = NanoStatus.CHECKING,
@@ -84,12 +103,20 @@ data class CockpitUiState(
             }
             return map
         }
+
+    /** All non-empty net names currently in the circuit (for quick selection in ComponentEditDialog). */
+    val availableNets: List<String>
+        get() = circuit.components
+            .flatMap { listOf(it.nodeA, it.nodeB) }
+            .map { it.trim().uppercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
 }
 
 class JouleonViewModel : ViewModel() {
     private val nanoParser = GeminiNanoParser()
     private val photoImporter = PhotoSchematicImporter()
-    private val undoStack = ArrayDeque<CircuitSpec>()
+    private val undoStack = ArrayDeque<EditorSnapshot>()
 
     private val _uiState = MutableStateFlow(CockpitUiState())
     val uiState: StateFlow<CockpitUiState> = _uiState.asStateFlow()
@@ -133,9 +160,24 @@ class JouleonViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 _uiState.update { it.copy(isProcessingVoice = true) }
-                val currentCircuit = _uiState.value.circuit
+                val state = _uiState.value
                 val parsed = withContext(Dispatchers.Default) {
-                    nanoParser.parse(transcript, currentCircuit)
+                    val primary = nanoParser.parse(transcript, state.circuit)
+                    // Touch + Voice synergy: if a component is probed (e.g. R1) and the user speaks
+                    // only a value ("4,7 kΩ"), apply it directly to that probed component.
+                    if (primary.command is VoiceCommand.Unknown && state.probedTarget != null) {
+                        val comp = state.circuit.components.find {
+                            it.id.equals(state.probedTarget, ignoreCase = true)
+                        }
+                        val valWithUnit = SiFormat.parseValueWithUnit(transcript)
+                        if (comp != null && valWithUnit != null) {
+                            return@withContext primary.copy(
+                                command = VoiceCommand.SetValue(comp.id, valWithUnit.first, valWithUnit.second),
+                                engine = "TOUCH+VOICE",
+                            )
+                        }
+                    }
+                    primary
                 }
                 _uiState.update { it.copy(isProcessingVoice = false) }
                 applyVoiceCommand(parsed.command, parsed.engine)
@@ -184,6 +226,241 @@ class JouleonViewModel : ViewModel() {
                 feedbackMessage = "Probing $target",
             )
         }
+    }
+
+    fun onToggleDrawMode() {
+        _uiState.update { st ->
+            val entering = !st.isDrawMode
+            if (entering && st.circuit.components.isNotEmpty() && st.customPlacements.isEmpty()) {
+                val scene = SchematicLayout.layout(st.circuit)
+                val (placements, wires) = TouchSchematicEngine.snapshotPlacements(scene)
+                st.copy(
+                    isDrawMode = true,
+                    customPlacements = placements,
+                    customWires = wires,
+                    viewportMode = if (st.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else st.viewportMode,
+                    feedbackMessage = "Zeichenmodus aktiv — ${st.selectedTool.hintDe}",
+                )
+            } else {
+                st.copy(
+                    isDrawMode = entering,
+                    viewportMode = if (entering && st.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else st.viewportMode,
+                    feedbackMessage = if (entering) {
+                        "Zeichenmodus aktiv — ${st.selectedTool.hintDe}"
+                    } else {
+                        "Ansichtsmodus — tippen zum Proben, 2 Finger zum Zoomen"
+                    },
+                )
+            }
+        }
+    }
+
+    fun onNewEmptySchematic() {
+        val st = _uiState.value
+        if (st.circuit.components.isNotEmpty()) {
+            pushUndoSnapshot(st)
+        }
+        _uiState.update {
+            it.copy(
+                circuit = CircuitSpec("Neues Schema", emptyList()),
+                simulation = null,
+                showLossesPanel = false,
+                probedTarget = null,
+                customPlacements = emptyMap(),
+                customWires = emptyList(),
+                isDrawMode = true,
+                selectedTool = DrawTool.VOLTAGE_SOURCE,
+                viewportMode = if (it.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else it.viewportMode,
+                feedbackMessage = "Leeres Schema — Quelle V, R, C wählen & per Finger zeichnen",
+            )
+        }
+    }
+
+    fun onSelectDrawTool(tool: DrawTool) {
+        _uiState.update {
+            it.copy(
+                isDrawMode = true,
+                selectedTool = tool,
+                feedbackMessage = "${tool.shortLabel}: ${tool.hintDe}",
+            )
+        }
+    }
+
+    fun onCanvasDrawGesture(startPt: GridPoint, endPt: GridPoint) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            val scene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
+            val result = when {
+                st.selectedTool == DrawTool.WIRE -> TouchSchematicEngine.connectWire(
+                    circuit = st.circuit,
+                    scene = scene,
+                    placements = st.customPlacements,
+                    wires = st.customWires,
+                    rawStart = startPt,
+                    rawEnd = endPt,
+                )
+                st.selectedTool.isComponent -> TouchSchematicEngine.placeComponent(
+                    circuit = st.circuit,
+                    scene = scene,
+                    placements = st.customPlacements,
+                    wires = st.customWires,
+                    tool = st.selectedTool,
+                    rawStart = startPt,
+                    rawEnd = endPt,
+                )
+                else -> return@launch
+            }
+            if (result.circuit != st.circuit || result.wires != st.customWires || result.placements != st.customPlacements) {
+                pushUndoSnapshot(st)
+            }
+            _uiState.update {
+                it.copy(
+                    circuit = result.circuit,
+                    customPlacements = result.placements,
+                    customWires = result.wires,
+                    probedTarget = result.touchedComponentId ?: it.probedTarget,
+                    feedbackMessage = "[TOUCH] ${result.message}",
+                )
+            }
+            simulateIfReady(result.circuit, st.analysis)
+        }
+    }
+
+    fun onCanvasDrawTap(scenePt: GridPoint, hitCompId: String?) {
+        val st = _uiState.value
+        when {
+            st.selectedTool == DrawTool.SELECT -> {
+                if (hitCompId != null) {
+                    val comp = st.circuit.components.find { it.id == hitCompId }
+                    if (comp != null) {
+                        _uiState.update { it.copy(editingComponent = comp, probedTarget = comp.id) }
+                    }
+                }
+            }
+            st.selectedTool == DrawTool.DELETE -> {
+                if (hitCompId != null) {
+                    deleteComponentById(hitCompId)
+                }
+            }
+            st.selectedTool == DrawTool.GND -> {
+                viewModelScope.launch {
+                    val scene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
+                    val res = TouchSchematicEngine.attachGround(
+                        st.circuit,
+                        scene,
+                        st.customPlacements,
+                        st.customWires,
+                        scenePt,
+                    )
+                    if (res.circuit != st.circuit) {
+                        pushUndoSnapshot(st)
+                        _uiState.update {
+                            it.copy(
+                                circuit = res.circuit,
+                                customPlacements = res.placements,
+                                customWires = res.wires,
+                                feedbackMessage = "[TOUCH] ${res.message}",
+                            )
+                        }
+                        simulateIfReady(res.circuit, st.analysis)
+                    } else {
+                        _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${res.message}") }
+                    }
+                }
+            }
+            st.selectedTool.isComponent -> {
+                onCanvasDrawGesture(scenePt, scenePt)
+            }
+        }
+    }
+
+    fun onSaveEditedComponent(updated: ComponentSpec) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            pushUndoSnapshot(st)
+            val nextCircuit = st.circuit.copy(
+                components = st.circuit.components.map { if (it.id == updated.id) updated else it },
+            )
+            _uiState.update {
+                it.copy(
+                    circuit = nextCircuit,
+                    editingComponent = null,
+                    probedTarget = updated.id,
+                    feedbackMessage = "${updated.id} → ${SiFormat.formatComponentValue(updated.kind)} (${updated.nodeA}–${updated.nodeB})",
+                )
+            }
+            simulateIfReady(nextCircuit, st.analysis)
+        }
+    }
+
+    fun onRotateEditingComponent() {
+        val st = _uiState.value
+        val comp = st.editingComponent ?: return
+        val basePlacements = st.customPlacements.ifEmpty {
+            TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(st.circuit)).first
+        }
+        pushUndoSnapshot(st)
+        val rotated = TouchSchematicEngine.rotateComponent(basePlacements, comp.id)
+        _uiState.update {
+            it.copy(
+                customPlacements = rotated,
+                feedbackMessage = "${comp.id} um 90° gedreht",
+            )
+        }
+    }
+
+    fun onDeleteEditingComponent() {
+        val comp = _uiState.value.editingComponent ?: return
+        _uiState.update { it.copy(editingComponent = null) }
+        deleteComponentById(comp.id)
+    }
+
+    fun onDismissEditDialog() {
+        _uiState.update { it.copy(editingComponent = null) }
+    }
+
+    private fun deleteComponentById(compId: String) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            pushUndoSnapshot(st)
+            val nextCircuit = st.circuit.copy(
+                components = st.circuit.components.filterNot { it.id == compId },
+            )
+            val nextPlacements = st.customPlacements - compId
+            _uiState.update {
+                it.copy(
+                    circuit = nextCircuit,
+                    customPlacements = nextPlacements,
+                    feedbackMessage = "[TOUCH] $compId gelöscht",
+                )
+            }
+            if (nextCircuit.components.isEmpty()) {
+                _uiState.update { it.copy(simulation = null, showLossesPanel = false) }
+            } else {
+                simulateIfReady(nextCircuit, st.analysis)
+            }
+        }
+    }
+
+    private suspend fun simulateIfReady(circuit: CircuitSpec, analysis: AnalysisKind) {
+        if (!JouleonNative.isLoaded || circuit.components.isEmpty()) return
+        val report = withContext(Dispatchers.Default) { JouleonNative.validate(circuit) }
+        if (report.valid) {
+            runSimulation(circuit, analysis)
+        } else {
+            val hint = report.errors.firstOrNull() ?: "Noch unvollständig (Quelle + GND nötig)"
+            _uiState.update {
+                it.copy(
+                    simulation = null,
+                    feedbackMessage = "${it.feedbackMessage} · $hint",
+                )
+            }
+        }
+    }
+
+    private fun pushUndoSnapshot(st: CockpitUiState) {
+        undoStack.addLast(EditorSnapshot(st.circuit, st.customPlacements, st.customWires))
+        if (undoStack.size > 25) undoStack.removeFirst()
     }
 
     fun onViewportToggle(mode: ViewportMode) {
@@ -237,28 +514,48 @@ class JouleonViewModel : ViewModel() {
 
     private suspend fun applyVoiceCommand(command: VoiceCommand, engineLabel: String) {
         val current = _uiState.value
-        val previous = if (command is VoiceCommand.Undo) undoStack.removeLastOrNull() else null
+        val previousSnapshot = if (command is VoiceCommand.Undo) undoStack.removeLastOrNull() else null
 
         val outcome = withContext(Dispatchers.Default) {
             CommandDispatcher.apply(
                 command = command,
                 current = current.circuit,
-                previous = previous,
+                previous = previousSnapshot?.circuit,
                 currentAnalysis = current.analysis,
                 templateBuilder = { req: TemplateRequest -> JouleonNative.buildTemplate(req) },
             )
         }
 
         if (outcome.circuitChanged && command !is VoiceCommand.Undo && current.circuit.components.isNotEmpty()) {
-            undoStack.addLast(current.circuit)
-            if (undoStack.size > 20) undoStack.removeFirst()
+            pushUndoSnapshot(current)
         }
 
         val nextMode = when (outcome.switchView) {
             "schematic" -> ViewportMode.SCHEMATIC
             "plot" -> ViewportMode.PLOT
             "split" -> ViewportMode.SPLIT
-            else -> current.viewportMode
+            else -> if (command is VoiceCommand.Clear && current.viewportMode == ViewportMode.PLOT) {
+                ViewportMode.SPLIT
+            } else {
+                current.viewportMode
+            }
+        }
+
+        val nextPlacements = when (command) {
+            is VoiceCommand.Undo -> previousSnapshot?.placements ?: current.customPlacements
+            is VoiceCommand.LoadTemplate, is VoiceCommand.Clear -> emptyMap()
+            is VoiceCommand.RemoveComponent -> current.customPlacements - command.id.uppercase()
+            else -> current.customPlacements
+        }
+        val nextWires = when (command) {
+            is VoiceCommand.Undo -> previousSnapshot?.wires ?: current.customWires
+            is VoiceCommand.LoadTemplate, is VoiceCommand.Clear -> emptyList()
+            else -> current.customWires
+        }
+        val nextDrawMode = when (command) {
+            is VoiceCommand.Clear -> true
+            is VoiceCommand.LoadTemplate -> false
+            else -> current.isDrawMode
         }
 
         _uiState.update { st ->
@@ -266,6 +563,9 @@ class JouleonViewModel : ViewModel() {
                 circuit = outcome.circuit,
                 analysis = outcome.runAnalysis ?: st.analysis,
                 viewportMode = nextMode,
+                isDrawMode = nextDrawMode,
+                customPlacements = nextPlacements,
+                customWires = nextWires,
                 probedTarget = outcome.focusSignal ?: st.probedTarget,
                 showLossesPanel = if (outcome.showLosses) true else if (outcome.circuitChanged) false else st.showLossesPanel,
                 showHelpDialog = if (outcome.showHelp) true else st.showHelpDialog,

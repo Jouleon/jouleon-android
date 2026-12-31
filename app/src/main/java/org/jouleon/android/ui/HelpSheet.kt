@@ -113,11 +113,12 @@ private val HELP_GROUPS = listOf(
         ),
     ),
     CommandGroup(
-        title = "4. Ansicht & Bedienung",
-        description = "Tippe im Schaltplan auf Knoten oder Bauteile zum Proben, oder ziehe den Finger im Oszilloskop als Cursor:",
+        title = "4. Finger-Zeichnen, Ansicht & Neu",
+        description = "Tippe oben im Schaltplan auf „ZEICHNEN“ (Bauteil ziehen/tippen, DRAHT von Pin zu Pin ziehen, GND setzen, WERT antippen) oder „NEU“ für ein leeres Schema:",
         examples = listOf(
-            "Nur Plot",
+            "Neues Schema",
             "Nur Schaltplan",
+            "Nur Plot",
             "Split Ansicht",
             "Zeige Ausgangsspannung",
             "Rückgängig",

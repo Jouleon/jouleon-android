@@ -108,7 +108,12 @@ object RuleVoiceParser {
         if (lower.contains("rückgängig") || lower.contains("zurück") || lower == "undo") {
             return VoiceCommand.Undo
         }
-        if (lower.contains("alles löschen") || lower.contains("leeren") || lower.contains("clear circuit")) {
+        if (lower.contains("alles löschen") || lower.contains("leeren") || lower.contains("clear circuit") ||
+            lower.contains("neues schema") || lower.contains("leeres schema") ||
+            lower.contains("neue schaltung") || lower.contains("leere schaltung") ||
+            lower.contains("neu starten") || lower.contains("new schematic") ||
+            lower.contains("empty schematic") || lower.contains("blank schematic")
+        ) {
             return VoiceCommand.Clear
         }
         if (lower.contains("nur schaltplan") || lower.contains("nur schema") || lower.contains("schematic only")) {
