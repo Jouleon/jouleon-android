@@ -228,9 +228,9 @@ object SchematicLayout {
 
         // Lay out thermal network & closed-loop control components in a dedicated compact horizontal
         // strip below GND so adding R_th / C_th / TF / DH / QH / CTRL never widens the electrical circuit.
-        var bottomY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 72f else TOP_RAIL_Y
+        var bottomY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 72f else 170f
         if (aux.isNotEmpty()) {
-            val baseAuxY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 112f else TOP_RAIL_Y + 40f
+            val baseAuxY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 112f else 110f
             val maxPerRow = 3
             val auxPins = mutableMapOf<String, MutableList<GridPoint>>()
             aux.forEachIndexed { idx, comp ->

@@ -32,6 +32,8 @@ pub fn build_template(req: &TemplateRequest) -> TemplateResponse {
             build_voltage_divider(req.param_a, req.param_b)
         }
         "opamp" | "inverting_opamp" | "verstaerker" => build_inverting_opamp(req.param_a),
+        "thermal_rc" | "thermal_network" | "thermisches_netz" | "aufheizkurve"
+        | "heatsink_test" | "kuehlkoerper_test" => build_thermal_rc(req.param_a, req.param_b),
         other => TemplateResponse {
             ok: false,
             error: Some(format!("unknown circuit template: '{other}'")),
@@ -638,6 +640,64 @@ fn build_inverting_opamp(gain_opt: Option<f64>) -> TemplateResponse {
         error: None,
         circuit: Some(circuit),
         suggested_t_stop: Some(3e-3),
+        suggested_mode: Some("transient".into()),
+    }
+}
+
+/// Standalone RC thermal network without electrical devices (`jouleon-core` v5.1.0 `heating_curve`).
+/// Default: 10 W heat source into a 5 K/W, 4 J/K heatsink at 25 °C ambient
+/// (steady state 75 °C, time constant τ = 20 s, suggested stop time 5τ = 100 s).
+fn build_thermal_rc(p_w_opt: Option<f64>, r_th_opt: Option<f64>) -> TemplateResponse {
+    let p_w = p_w_opt
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(10.0);
+    let r_th = r_th_opt
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(5.0);
+    let c_th = 4.0;
+    let tau = r_th * c_th;
+    let circuit = CircuitSpec {
+        name: format!("Thermal RC ({p_w:.0} W, {r_th:.1} K/W)"),
+        components: vec![
+            ComponentSpec {
+                id: "QH1".into(),
+                kind: ComponentKind::HeatSource { p_w },
+                node_a: "HS".into(),
+                node_b: "TAMB".into(),
+                node_c: None,
+                node_d: None,
+            },
+            ComponentSpec {
+                id: "RTH1".into(),
+                kind: ComponentKind::ThermalResistor { r_th },
+                node_a: "HS".into(),
+                node_b: "TAMB".into(),
+                node_c: None,
+                node_d: None,
+            },
+            ComponentSpec {
+                id: "CTH1".into(),
+                kind: ComponentKind::ThermalCapacitor { c_th },
+                node_a: "HS".into(),
+                node_b: "TAMB".into(),
+                node_c: None,
+                node_d: None,
+            },
+            ComponentSpec {
+                id: "TA1".into(),
+                kind: ComponentKind::ThermalAmbient { t_amb_c: 25.0 },
+                node_a: "TAMB".into(),
+                node_b: "GND".into(),
+                node_c: None,
+                node_d: None,
+            },
+        ],
+    };
+    TemplateResponse {
+        ok: true,
+        error: None,
+        circuit: Some(circuit),
+        suggested_t_stop: Some(5.0 * tau),
         suggested_mode: Some("transient".into()),
     }
 }

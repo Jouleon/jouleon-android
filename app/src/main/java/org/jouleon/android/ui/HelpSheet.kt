@@ -89,8 +89,9 @@ private val HELP_GROUPS = listOf(
     ),
     CommandGroup(
         title = "2. Regler & thermisches Netz",
-        description = "Geschlossener PI-Regler (switching_transient_controlled) & komplettes thermisches Netz:",
+        description = "Geschlossener PI-Regler & thermische Netze (auch eigenständig als Aufheizkurve über Zeit via jouleon-core v5.1.0):",
         examples = listOf(
+            "Thermisches Netz",
             "Buck mit Regler",
             "Füge Regler 12 Volt ein",
             "Setze CTRL1 auf 15 Volt",

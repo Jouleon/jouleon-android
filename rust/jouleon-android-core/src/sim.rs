@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use jouleon_core::circuit::losses::{
     circuit_losses, circuit_losses_coupled, DeviceSpec, SwitchModel,
 };
+use jouleon_core::circuit::thermal_run::{heating_curve, heating_times, ThermalStart};
 use jouleon_core::circuit::waveform::decimate_min_max;
 use jouleon_core::circuit::{
     log_frequencies, AcSource, Circuit, Complex, Control, ControlLoop, ControlSample,
@@ -16,6 +17,9 @@ use jouleon_core::circuit::{
 use jouleon_core::coupling::FixedPointOptions;
 use jouleon_core::losses::{DiodeParams, EnergyScaling, FreewheelData, MosfetParams};
 use jouleon_core::thermal::ThermalNetwork;
+
+/// Absolute zero in °C (`jouleon-core` v5.1.0 refuses temperatures below this).
+const T_ABS_ZERO: f64 = -273.15;
 
 use crate::model::{
     AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentKind, DcOutput, DeviceLossEntry,
@@ -256,8 +260,19 @@ pub fn build_core_circuit(spec: &CircuitSpec) -> Result<(Circuit, Vec<String>), 
     Ok((circuit, ordered_nets))
 }
 
+/// Returns true when the circuit contains thermal components and zero electrical components.
+fn is_pure_thermal(spec: &CircuitSpec) -> bool {
+    let has_thermal = spec.components.iter().any(|c| c.kind.is_thermal());
+    let has_electrical = spec.components.iter().any(|c| !c.kind.is_non_electrical());
+    has_thermal && !has_electrical
+}
+
 /// Validates a [`CircuitSpec`] without running a full time-domain integration.
 pub fn validate_circuit(spec: &CircuitSpec) -> ValidationReport {
+    if is_pure_thermal(spec) {
+        return validate_pure_thermal(spec);
+    }
+
     let mut nets = BTreeSet::new();
     let mut has_ground = false;
     let mut has_switched = false;
@@ -322,6 +337,15 @@ pub fn validate_circuit(spec: &CircuitSpec) -> ValidationReport {
         }
     }
 
+    // Also validate any thermal sub-network attached to the electrical circuit (2-pin CTH/QH rules).
+    if spec.components.iter().any(|c| c.kind.is_thermal()) {
+        if let Err(err) = validate_thermal_components(spec) {
+            if !errors.contains(&err) {
+                errors.push(err);
+            }
+        }
+    }
+
     ValidationReport {
         valid: errors.is_empty(),
         nets: nets.into_iter().collect(),
@@ -334,10 +358,20 @@ pub fn validate_circuit(spec: &CircuitSpec) -> ValidationReport {
 
 /// Runs DC, transient, or AC analysis exclusively inside `jouleon-core`.
 pub fn run_simulation(req: &SimulationRequest) -> SimulationResponse {
+    if is_pure_thermal(&req.circuit) {
+        return run_pure_thermal(&req.circuit, &req.analysis);
+    }
+
     let (circuit, visible_nets) = match build_core_circuit(&req.circuit) {
         Ok(ok) => ok,
         Err(e) => return error_response(e),
     };
+
+    if req.circuit.components.iter().any(|c| c.kind.is_thermal()) {
+        if let Err(e) = validate_thermal_components(&req.circuit) {
+            return error_response(e);
+        }
+    }
 
     match &req.analysis {
         AnalysisKind::Dc => run_dc(&circuit, &visible_nets),
@@ -429,6 +463,7 @@ fn run_dc(circuit: &Circuit, visible_nets: &[String]) -> SimulationResponse {
             dc: Some(DcOutput {
                 node_voltages,
                 branch_currents,
+                thermal_nodes: Vec::new(),
             }),
             transient: None,
             ac: None,
@@ -476,6 +511,7 @@ fn run_dc(circuit: &Circuit, visible_nets: &[String]) -> SimulationResponse {
         dc: Some(DcOutput {
             node_voltages,
             branch_currents,
+            thermal_nodes: Vec::new(),
         }),
         transient: None,
         ac: None,
@@ -713,6 +749,10 @@ fn run_transient(
     }
 
     let semiconductor_losses = compute_semiconductor_losses(spec, circuit, &res, t_stop, t_j_c);
+    let thermal_nodes = semiconductor_losses
+        .as_ref()
+        .map(|s| s.thermal_nodes.clone())
+        .unwrap_or_default();
 
     SimulationResponse {
         ok: true,
@@ -723,6 +763,8 @@ fn run_transient(
             element_currents,
             control_signals,
             control_active,
+            thermal_traces: Vec::new(),
+            thermal_nodes,
             t_stop,
             semiconductor_losses,
         }),
@@ -884,11 +926,13 @@ fn compute_semiconductor_losses(
             _ => None,
         })
         .collect();
-    let thermal_caps: Vec<(&str, f64)> = spec
+    let thermal_caps: Vec<(&str, &str, f64)> = spec
         .components
         .iter()
         .filter_map(|c| match c.kind {
-            ComponentKind::ThermalCapacitor { c_th } => Some((c.node_a.as_str(), c_th)),
+            ComponentKind::ThermalCapacitor { c_th } => {
+                Some((c.node_a.as_str(), c.node_b.as_str(), c_th))
+            }
             _ => None,
         })
         .collect();
@@ -904,11 +948,11 @@ fn compute_semiconductor_losses(
             _ => None,
         })
         .collect();
-    let heat_sources: Vec<(&str, f64)> = spec
+    let heat_sources: Vec<(&str, &str, f64)> = spec
         .components
         .iter()
         .filter_map(|c| match c.kind {
-            ComponentKind::HeatSource { p_w } => Some((c.node_a.as_str(), p_w)),
+            ComponentKind::HeatSource { p_w } => Some((c.node_a.as_str(), c.node_b.as_str(), p_w)),
             _ => None,
         })
         .collect();
@@ -979,11 +1023,20 @@ fn compute_semiconductor_losses(
 
 fn is_ambient_node(name: &str) -> bool {
     let t = name.trim();
-    t.eq_ignore_ascii_case("tamb")
+    t.is_empty()
+        || t.eq_ignore_ascii_case("tamb")
         || t.eq_ignore_ascii_case("t_amb")
         || t.eq_ignore_ascii_case("ambient")
         || t.eq_ignore_ascii_case("umgebung")
         || is_ground(t)
+}
+
+fn normalize_thermal_net(name: &str) -> String {
+    if is_ambient_node(name) {
+        "TAMB".to_string()
+    } else {
+        name.trim().to_uppercase()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -991,6 +1044,456 @@ enum ThermalEnd {
     Free(usize),
     Ambient,
     Fixed(f64),
+}
+
+/// Validates parameter ranges and 2-pin connectivity rules (`jouleon-io` v14.1.0) for all thermal
+/// components in `spec`.
+fn validate_thermal_components(spec: &CircuitSpec) -> Result<(), String> {
+    let mut fixed_nodes: BTreeSet<String> = BTreeSet::new();
+    for comp in &spec.components {
+        if let ComponentKind::FixedTemperature { t_c } = comp.kind {
+            if !(t_c.is_finite() && t_c > T_ABS_ZERO) {
+                return Err(format!(
+                    "{}: fixed temperature must be finite and > -273.15 °C",
+                    comp.id
+                ));
+            }
+            fixed_nodes.insert(normalize_thermal_net(&comp.node_a));
+        }
+    }
+
+    for comp in &spec.components {
+        let id = comp.id.trim();
+        match &comp.kind {
+            ComponentKind::ThermalResistor { r_th } => {
+                if !(r_th.is_finite() && *r_th > 0.0) {
+                    return Err(format!("{id}: r_th must be finite and > 0 K/W"));
+                }
+            }
+            ComponentKind::ThermalCapacitor { c_th } => {
+                if !(c_th.is_finite() && *c_th > 0.0) {
+                    return Err(format!("{id}: c_th must be finite and > 0 J/K"));
+                }
+                let na = normalize_thermal_net(&comp.node_a);
+                let nb = normalize_thermal_net(&comp.node_b);
+                if na == nb {
+                    return Err(format!(
+                        "{id}: both pins are on the same thermal net ({na})"
+                    ));
+                }
+                let a_ref = na == "TAMB" || fixed_nodes.contains(&na);
+                let b_ref = nb == "TAMB" || fixed_nodes.contains(&nb);
+                if !a_ref && !b_ref {
+                    return Err(format!(
+                        "{id}: thermal capacitor stores heat against ambient or a fixed temperature (connect one pin to TAMB or TF)"
+                    ));
+                }
+            }
+            ComponentKind::ThermalAmbient { t_amb_c } => {
+                if !(t_amb_c.is_finite() && *t_amb_c > T_ABS_ZERO) {
+                    return Err(format!(
+                        "{id}: ambient temperature must be finite and > -273.15 °C"
+                    ));
+                }
+            }
+            ComponentKind::HeatSource { p_w } => {
+                if !p_w.is_finite() {
+                    return Err(format!("{id}: p_w must be finite (W)"));
+                }
+                let na = normalize_thermal_net(&comp.node_a);
+                let nb = normalize_thermal_net(&comp.node_b);
+                if na == nb {
+                    return Err(format!(
+                        "{id}: both pins are on the same thermal net ({na})"
+                    ));
+                }
+            }
+            ComponentKind::DeviceHeat { device } => {
+                if device.trim().is_empty() {
+                    return Err(format!("{id}: device must name a semiconductor (e.g. Q1)"));
+                }
+            }
+            ComponentKind::FixedTemperature { .. } => {}
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+struct StandaloneThermal {
+    net: ThermalNetwork,
+    node_names: Vec<String>,
+    fixed_temps: HashMap<String, f64>,
+    t_ambient: f64,
+    has_capacitance: bool,
+}
+
+fn build_standalone_thermal(spec: &CircuitSpec) -> Result<StandaloneThermal, String> {
+    validate_thermal_components(spec)?;
+
+    let t_ambient = spec
+        .components
+        .iter()
+        .find_map(|c| match c.kind {
+            ComponentKind::ThermalAmbient { t_amb_c } => Some(t_amb_c),
+            _ => None,
+        })
+        .unwrap_or(25.0);
+
+    let fixed_temps: HashMap<String, f64> = spec
+        .components
+        .iter()
+        .filter_map(|c| match c.kind {
+            ComponentKind::FixedTemperature { t_c } => {
+                let k = normalize_thermal_net(&c.node_a);
+                if k == "TAMB" {
+                    None
+                } else {
+                    Some((k, t_c))
+                }
+            }
+            _ => None,
+        })
+        .collect();
+
+    let mut node_index: HashMap<String, usize> = HashMap::new();
+    let mut node_names: Vec<String> = Vec::new();
+    let mut resolve_end = |raw: &str| -> ThermalEnd {
+        if is_ambient_node(raw) {
+            return ThermalEnd::Ambient;
+        }
+        let key = raw.trim().to_uppercase();
+        if let Some(&t_fix) = fixed_temps.get(&key) {
+            return ThermalEnd::Fixed(t_fix);
+        }
+        let idx = *node_index.entry(key.clone()).or_insert_with(|| {
+            let i = node_names.len();
+            node_names.push(key);
+            i
+        });
+        ThermalEnd::Free(idx)
+    };
+
+    let mut edges = Vec::new();
+    let mut caps = Vec::new();
+    let mut sources = Vec::new();
+
+    for comp in &spec.components {
+        match comp.kind {
+            ComponentKind::ThermalResistor { r_th } => {
+                let ea = resolve_end(&comp.node_a);
+                let eb = resolve_end(&comp.node_b);
+                edges.push((ea, eb, r_th));
+            }
+            ComponentKind::ThermalCapacitor { c_th } => {
+                let ea = resolve_end(&comp.node_a);
+                let eb = resolve_end(&comp.node_b);
+                match (ea, eb) {
+                    (ThermalEnd::Free(n), ThermalEnd::Ambient | ThermalEnd::Fixed(_))
+                    | (ThermalEnd::Ambient | ThermalEnd::Fixed(_), ThermalEnd::Free(n)) => {
+                        caps.push((n, c_th));
+                    }
+                    _ => {}
+                }
+            }
+            ComponentKind::HeatSource { p_w } => {
+                let ea = resolve_end(&comp.node_a);
+                let eb = resolve_end(&comp.node_b);
+                if let ThermalEnd::Free(na) = ea {
+                    sources.push((na, p_w));
+                }
+                if let ThermalEnd::Free(nb) = eb {
+                    sources.push((nb, -p_w));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let n_nodes = node_names.len();
+    if n_nodes == 0 && fixed_temps.is_empty() {
+        return Err(
+            "Thermal network needs at least one thermal node (e.g. QH + RTH to TAMB)".to_string(),
+        );
+    }
+
+    let mut net = ThermalNetwork::new(n_nodes);
+    let mut connected_to_ref = vec![false; n_nodes];
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
+
+    for (ea, eb, r_th) in edges {
+        match (ea, eb) {
+            (ThermalEnd::Free(a), ThermalEnd::Free(b)) if a != b => {
+                net.add_resistance(Some(a), Some(b), r_th)
+                    .map_err(|e| e.to_string())?;
+                adj[a].push(b);
+                adj[b].push(a);
+            }
+            (ThermalEnd::Free(n), ThermalEnd::Ambient)
+            | (ThermalEnd::Ambient, ThermalEnd::Free(n)) => {
+                net.add_resistance(Some(n), None, r_th)
+                    .map_err(|e| e.to_string())?;
+                connected_to_ref[n] = true;
+            }
+            (ThermalEnd::Free(n), ThermalEnd::Fixed(t_fix))
+            | (ThermalEnd::Fixed(t_fix), ThermalEnd::Free(n)) => {
+                net.add_resistance_to_temperature(n, r_th, t_fix)
+                    .map_err(|e| e.to_string())?;
+                connected_to_ref[n] = true;
+            }
+            _ => {}
+        }
+    }
+    let has_capacitance = !caps.is_empty();
+    for (na, c_th) in caps {
+        net.add_capacitance(na, c_th).map_err(|e| e.to_string())?;
+    }
+    for (na, p_w) in sources {
+        net.add_heat_source(na, p_w).map_err(|e| e.to_string())?;
+    }
+
+    let mut queue: Vec<usize> = (0..n_nodes).filter(|&i| connected_to_ref[i]).collect();
+    while let Some(cur) = queue.pop() {
+        for &next in &adj[cur] {
+            if !connected_to_ref[next] {
+                connected_to_ref[next] = true;
+                queue.push(next);
+            }
+        }
+    }
+    for (idx, &ok) in connected_to_ref.iter().enumerate() {
+        if !ok {
+            return Err(format!(
+                "Thermal node {} needs a thermal resistor (RTH) to TAMB or a fixed temperature (TF)",
+                node_names[idx]
+            ));
+        }
+    }
+
+    // Verify steady-state temperatures stay above absolute zero (`jouleon-core` v5.1.0 rule).
+    if n_nodes > 0 {
+        let zeros = vec![0.0; n_nodes];
+        let steady = net
+            .temperatures(&zeros, t_ambient)
+            .map_err(|e| e.to_string())?;
+        for (name, &t) in node_names.iter().zip(&steady) {
+            if t < T_ABS_ZERO {
+                return Err(format!(
+                    "Thermal node {name} cools below absolute zero ({t:.1} °C)"
+                ));
+            }
+        }
+    }
+
+    Ok(StandaloneThermal {
+        net,
+        node_names,
+        fixed_temps,
+        t_ambient,
+        has_capacitance,
+    })
+}
+
+fn validate_pure_thermal(spec: &CircuitSpec) -> ValidationReport {
+    match build_standalone_thermal(spec) {
+        Ok(st) => {
+            let mut nets: Vec<String> = st.node_names;
+            for k in st.fixed_temps.keys() {
+                if !nets.contains(k) {
+                    nets.push(k.clone());
+                }
+            }
+            nets.sort();
+            ValidationReport {
+                valid: true,
+                nets,
+                has_ground: true,
+                has_switched: false,
+                errors: Vec::new(),
+                warnings: Vec::new(),
+            }
+        }
+        Err(err) => ValidationReport {
+            valid: false,
+            nets: Vec::new(),
+            has_ground: false,
+            has_switched: false,
+            errors: vec![err],
+            warnings: Vec::new(),
+        },
+    }
+}
+
+/// Runs a standalone thermal network without electrical devices using `jouleon-core` v5.1.0
+/// (`ThermalNetwork::temperatures`, `ThermalNetwork::time_constant_sum`, `heating_times`, `heating_curve`).
+fn run_pure_thermal(spec: &CircuitSpec, analysis: &AnalysisKind) -> SimulationResponse {
+    let st = match build_standalone_thermal(spec) {
+        Ok(s) => s,
+        Err(e) => return error_response(e),
+    };
+
+    let n_nodes = st.node_names.len();
+    let zeros = vec![0.0; n_nodes];
+    let steady = if n_nodes > 0 {
+        match st.net.temperatures(&zeros, st.t_ambient) {
+            Ok(t) => t,
+            Err(e) => return error_response(e.to_string()),
+        }
+    } else {
+        Vec::new()
+    };
+
+    let mut steady_scalars: Vec<NamedScalar> = st
+        .node_names
+        .iter()
+        .zip(&steady)
+        .map(|(name, &value)| NamedScalar {
+            name: name.clone(),
+            value,
+            unit: "°C".into(),
+        })
+        .collect();
+    for (name, &t_fix) in &st.fixed_temps {
+        if !steady_scalars.iter().any(|n| n.name == *name) {
+            steady_scalars.push(NamedScalar {
+                name: name.clone(),
+                value: t_fix,
+                unit: "°C".into(),
+            });
+        }
+    }
+    steady_scalars.sort_by(|a, b| a.name.cmp(&b.name));
+
+    match analysis {
+        AnalysisKind::Dc => SimulationResponse {
+            ok: true,
+            error: None,
+            dc: Some(DcOutput {
+                node_voltages: Vec::new(),
+                branch_currents: Vec::new(),
+                thermal_nodes: steady_scalars,
+            }),
+            transient: None,
+            ac: None,
+            diagnostics: Some(SimulationDiagnostics {
+                solver: "jouleon_core::ThermalNetwork::temperatures".into(),
+                steps: 1,
+                events: 0,
+                matrix_dim: n_nodes,
+            }),
+        },
+        AnalysisKind::Transient {
+            t_stop, max_points, ..
+        } => {
+            let max_points = (*max_points).clamp(64, 2_000);
+            let tau_sum = match st.net.time_constant_sum() {
+                Ok(t) => t,
+                Err(e) => return error_response(e.to_string()),
+            };
+            let effective_t_stop = if t_stop.is_finite() && *t_stop > 0.0 {
+                *t_stop
+            } else if tau_sum > 0.0 {
+                5.0 * tau_sum
+            } else {
+                1.0
+            };
+
+            let times = match heating_times(effective_t_stop) {
+                Ok(t) => t,
+                Err(e) => return error_response(e.to_string()),
+            };
+
+            let mut thermal_traces = Vec::new();
+            let mut final_scalars = Vec::new();
+
+            if n_nodes > 0 {
+                let record_nodes: Vec<usize> = (0..n_nodes).collect();
+                let trace = match heating_curve(
+                    &st.net,
+                    st.t_ambient,
+                    &ThermalStart::Ambient,
+                    &times,
+                    &record_nodes,
+                ) {
+                    Ok(tr) => tr,
+                    Err(e) => return error_response(e.to_string()),
+                };
+                for node_trace in &trace.nodes {
+                    let name = &st.node_names[node_trace.node];
+                    thermal_traces.push(build_series(
+                        format!("T({name})"),
+                        name.clone(),
+                        "°C",
+                        &trace.times,
+                        &node_trace.t,
+                        max_points,
+                    ));
+                    if let Some(&last_t) = node_trace.t.last() {
+                        final_scalars.push(NamedScalar {
+                            name: name.clone(),
+                            value: last_t,
+                            unit: "°C".into(),
+                        });
+                    }
+                }
+            }
+
+            for (name, &t_fix) in &st.fixed_temps {
+                if !final_scalars.iter().any(|n| n.name == *name) {
+                    final_scalars.push(NamedScalar {
+                        name: name.clone(),
+                        value: t_fix,
+                        unit: "°C".into(),
+                    });
+                }
+                if thermal_traces.is_empty() {
+                    let vals = vec![t_fix; times.len()];
+                    thermal_traces.push(build_series(
+                        format!("T({name})"),
+                        name.clone(),
+                        "°C",
+                        &times,
+                        &vals,
+                        max_points,
+                    ));
+                }
+            }
+            final_scalars.sort_by(|a, b| a.name.cmp(&b.name));
+
+            let solver = if st.has_capacitance {
+                "jouleon_core::thermal_transient::heating_curve"
+            } else {
+                "jouleon_core::ThermalNetwork::temperatures"
+            };
+
+            SimulationResponse {
+                ok: true,
+                error: None,
+                dc: None,
+                transient: Some(TransientOutput {
+                    node_voltages: Vec::new(),
+                    element_currents: Vec::new(),
+                    control_signals: Vec::new(),
+                    control_active: false,
+                    thermal_traces,
+                    thermal_nodes: final_scalars,
+                    t_stop: effective_t_stop,
+                    semiconductor_losses: None,
+                }),
+                ac: None,
+                diagnostics: Some(SimulationDiagnostics {
+                    solver: solver.into(),
+                    steps: times.len(),
+                    events: 0,
+                    matrix_dim: n_nodes,
+                }),
+            }
+        }
+        AnalysisKind::Ac { .. } => error_response(
+            "AC Bode analysis requires an electrical circuit; use Transient or DC for pure thermal networks"
+                .to_string(),
+        ),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1001,9 +1504,9 @@ fn solve_coupled_thermal(
     devices: &[DeviceSpec],
     kinds: &[String],
     thermal_resistors: &[(&str, &str, f64)],
-    thermal_caps: &[(&str, f64)],
+    thermal_caps: &[(&str, &str, f64)],
     fixed_temps: &HashMap<String, f64>,
-    heat_sources: &[(&str, f64)],
+    heat_sources: &[(&str, &str, f64)],
     device_heats: &HashMap<String, String>,
     t_ambient: f64,
 ) -> Option<SemiconductorLossOutput> {
@@ -1069,16 +1572,25 @@ fn solve_coupled_thermal(
         }
     }
 
+    // 2-pin CTH: attach capacitance to whichever pin is a free thermal node (other pin is ambient or fixed).
     let mut caps = Vec::new();
-    for &(a, c_th) in thermal_caps {
-        if let ThermalEnd::Free(na) = resolve_end(a) {
-            caps.push((na, c_th));
+    for &(a, b, c_th) in thermal_caps {
+        match (resolve_end(a), resolve_end(b)) {
+            (ThermalEnd::Free(n), ThermalEnd::Ambient | ThermalEnd::Fixed(_))
+            | (ThermalEnd::Ambient | ThermalEnd::Fixed(_), ThermalEnd::Free(n)) => {
+                caps.push((n, c_th));
+            }
+            _ => {}
         }
     }
+    // 2-pin QH: inject +p_w into node_a and draw -p_w from node_b when node_b is a free thermal node.
     let mut sources = Vec::new();
-    for &(a, p_w) in heat_sources {
+    for &(a, b, p_w) in heat_sources {
         if let ThermalEnd::Free(na) = resolve_end(a) {
             sources.push((na, p_w));
+        }
+        if let ThermalEnd::Free(nb) = resolve_end(b) {
+            sources.push((nb, -p_w));
         }
     }
 
@@ -1147,14 +1659,21 @@ fn solve_coupled_thermal(
                 p_per_node[node_idx] += d.losses.total();
             }
             let mut thermal_nodes = Vec::new();
+            let mut below_abs_zero = false;
             if let Ok(all_temps) = net.temperatures(&p_per_node, t_ambient) {
                 for (name, temp) in node_names.iter().zip(all_temps) {
+                    if temp < T_ABS_ZERO {
+                        below_abs_zero = true;
+                    }
                     thermal_nodes.push(NamedScalar {
                         name: name.clone(),
                         value: temp,
                         unit: "°C".into(),
                     });
                 }
+            }
+            if below_abs_zero {
+                return None;
             }
             for (name, &t_fix) in fixed_temps {
                 if !thermal_nodes.iter().any(|n| n.name == *name) {

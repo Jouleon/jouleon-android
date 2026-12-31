@@ -174,5 +174,11 @@ class RuleVoiceParserTest {
         assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("Leeres Schema starten", empty))
         assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("Neue Schaltung", empty))
         assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("New empty schematic", empty))
+
+        val th = RuleVoiceParser.parse("Thermisches Netz 15 Watt", empty)
+        assertTrue(th is VoiceCommand.LoadTemplate)
+        val thTpl = th as VoiceCommand.LoadTemplate
+        assertEquals("thermal_rc", thTpl.template)
+        assertEquals(15.0, thTpl.paramA!!, 1e-6)
     }
 }

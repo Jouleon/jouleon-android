@@ -223,6 +223,7 @@ data class SimulationResponse(
 data class DcOutput(
     @SerialName("node_voltages") val nodeVoltages: List<NamedScalar>,
     @SerialName("branch_currents") val branchCurrents: List<NamedScalar>,
+    @SerialName("thermal_nodes") val thermalNodes: List<NamedScalar> = emptyList(),
 )
 
 @Serializable
@@ -238,6 +239,8 @@ data class TransientOutput(
     @SerialName("element_currents") val elementCurrents: List<SignalSeries>,
     @SerialName("control_signals") val controlSignals: List<SignalSeries> = emptyList(),
     @SerialName("control_active") val controlActive: Boolean = false,
+    @SerialName("thermal_traces") val thermalTraces: List<SignalSeries> = emptyList(),
+    @SerialName("thermal_nodes") val thermalNodes: List<NamedScalar> = emptyList(),
     @SerialName("t_stop") val tStop: Double,
     @SerialName("semiconductor_losses") val semiconductorLosses: SemiconductorLossOutput? = null,
 )

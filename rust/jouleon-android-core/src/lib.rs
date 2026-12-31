@@ -79,7 +79,7 @@ pub fn build_template_json(request_json: &str) -> String {
 /// Returns the version string of the native bridge and pinned `jouleon-core`.
 pub fn bridge_version() -> String {
     format!(
-        "jouleon-android-core {} (jouleon-core 5.0.1)",
+        "jouleon-android-core {} (jouleon-core 5.1.0)",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -161,7 +161,7 @@ pub extern "system" fn Java_org_jouleon_android_bridge_JouleonNative_version(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AnalysisKind, TemplateRequest};
+    use crate::model::{AnalysisKind, ComponentKind, ComponentSpec, TemplateRequest};
 
     /// Independent analytical verification: first-order RC step response
     /// v_out(t) = V_step * (1 - exp(-t / (R * C))).
@@ -613,5 +613,240 @@ mod tests {
         let report: model::ValidationReport = serde_json::from_str(&validate_json(json)).unwrap();
         assert!(!report.valid);
         assert!(!report.has_ground);
+    }
+
+    /// Standalone pure-thermal RC network (no electrical circuit) via `jouleon-core` v5.1.0 `heating_curve`
+    /// matches closed-form `T(t) = T_amb + P * R * (1 - exp(-t / (R * C)))`.
+    #[test]
+    fn pure_thermal_rc_heating_curve_matches_analytical() {
+        let tpl = templates::build_template(&TemplateRequest {
+            template: "thermal_rc".into(),
+            param_a: Some(10.0), // 10 W
+            param_b: Some(5.0),  // 5 K/W (C_th = 4 J/K -> tau = 20 s)
+            f_sw: None,
+        });
+        assert!(tpl.ok, "thermal_rc template failed: {:?}", tpl.error);
+        let circuit = tpl.circuit.unwrap();
+
+        let report = sim::validate_circuit(&circuit);
+        assert!(
+            report.valid,
+            "pure thermal validation failed: {:?}",
+            report.errors
+        );
+
+        // 1) Exact check at t = 1 * tau = 20 s: T = 25 + 50 * (1 - e^-1) = 56.6060279 °C
+        let resp_tau = sim::run_simulation(&SimulationRequest {
+            circuit: circuit.clone(),
+            analysis: AnalysisKind::Transient {
+                t_stop: 20.0,
+                max_points: 400,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        });
+        assert!(
+            resp_tau.ok,
+            "pure thermal transient failed: {:?}",
+            resp_tau.error
+        );
+        let tr = resp_tau.transient.unwrap();
+        let t_hs = tr
+            .thermal_traces
+            .iter()
+            .find(|s| s.label == "T(HS)")
+            .unwrap();
+        let expected_1tau = 25.0 + 50.0 * (1.0 - (-1.0_f64).exp());
+        let actual_1tau = *t_hs.values.last().unwrap();
+        assert!(
+            (actual_1tau - expected_1tau).abs() < 0.05,
+            "T(HS, 20s) = {actual_1tau} vs closed form {expected_1tau}"
+        );
+
+        // 2) Auto stop time (t_stop = 0.0) picks 5 * time_constant_sum() = 100 s
+        let resp_auto = sim::run_simulation(&SimulationRequest {
+            circuit,
+            analysis: AnalysisKind::Transient {
+                t_stop: 0.0,
+                max_points: 400,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        });
+        assert!(resp_auto.ok);
+        let tr_auto = resp_auto.transient.unwrap();
+        assert!((tr_auto.t_stop - 100.0).abs() < 1e-6);
+        let final_hs = tr_auto
+            .thermal_nodes
+            .iter()
+            .find(|n| n.name == "HS")
+            .unwrap()
+            .value;
+        let expected_5tau = 25.0 + 50.0 * (1.0 - (-5.0_f64).exp());
+        assert!((final_hs - expected_5tau).abs() < 0.05);
+    }
+
+    /// 2-pin HeatSource between two free thermal nodes pumps +P into node_a and -P from node_b.
+    #[test]
+    fn two_pin_heat_source_pumps_heat_between_nodes() {
+        let circuit = CircuitSpec {
+            name: "Heat Pump".into(),
+            components: vec![
+                ComponentSpec {
+                    id: "QH1".into(),
+                    kind: ComponentKind::HeatSource { p_w: 5.0 },
+                    node_a: "HOT".into(),
+                    node_b: "COLD".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "RTH1".into(),
+                    kind: ComponentKind::ThermalResistor { r_th: 10.0 },
+                    node_a: "HOT".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "RTH2".into(),
+                    kind: ComponentKind::ThermalResistor { r_th: 10.0 },
+                    node_a: "COLD".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "TA1".into(),
+                    kind: ComponentKind::ThermalAmbient { t_amb_c: 25.0 },
+                    node_a: "TAMB".into(),
+                    node_b: "GND".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+            ],
+        };
+        let resp = sim::run_simulation(&SimulationRequest {
+            circuit,
+            analysis: AnalysisKind::Dc,
+        });
+        assert!(resp.ok, "heat pump DC failed: {:?}", resp.error);
+        let nodes = &resp.dc.unwrap().thermal_nodes;
+        let t_hot = nodes.iter().find(|n| n.name == "HOT").unwrap().value;
+        let t_cold = nodes.iter().find(|n| n.name == "COLD").unwrap().value;
+        assert!(
+            (t_hot - 75.0).abs() < 1e-6,
+            "HOT expected 75 °C, got {t_hot}"
+        );
+        assert!(
+            (t_cold - (-25.0)).abs() < 1e-6,
+            "COLD expected -25 °C, got {t_cold}"
+        );
+    }
+
+    /// 2-pin ThermalCapacitor works with reversed pins (`TAMB -> HS`) and refuses two free nodes.
+    #[test]
+    fn two_pin_thermal_capacitor_pin_rules() {
+        let valid_reversed = CircuitSpec {
+            name: "Reversed CTH".into(),
+            components: vec![
+                ComponentSpec {
+                    id: "QH1".into(),
+                    kind: ComponentKind::HeatSource { p_w: 5.0 },
+                    node_a: "HS".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "RTH1".into(),
+                    kind: ComponentKind::ThermalResistor { r_th: 10.0 },
+                    node_a: "HS".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "CTH1".into(),
+                    kind: ComponentKind::ThermalCapacitor { c_th: 2.0 },
+                    node_a: "TAMB".into(),
+                    node_b: "HS".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+            ],
+        };
+        assert!(sim::validate_circuit(&valid_reversed).valid);
+
+        let invalid_floating = CircuitSpec {
+            name: "Floating CTH".into(),
+            components: vec![
+                ComponentSpec {
+                    id: "RTH1".into(),
+                    kind: ComponentKind::ThermalResistor { r_th: 10.0 },
+                    node_a: "N1".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "RTH2".into(),
+                    kind: ComponentKind::ThermalResistor { r_th: 10.0 },
+                    node_a: "N2".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "CTH1".into(),
+                    kind: ComponentKind::ThermalCapacitor { c_th: 2.0 },
+                    node_a: "N1".into(),
+                    node_b: "N2".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+            ],
+        };
+        let report = sim::validate_circuit(&invalid_floating);
+        assert!(!report.valid);
+    }
+
+    /// Temperatures below absolute zero (-273.15 °C) are refused cleanly.
+    #[test]
+    fn thermal_network_refuses_below_absolute_zero() {
+        let circuit = CircuitSpec {
+            name: "Sub-Kelvin".into(),
+            components: vec![
+                ComponentSpec {
+                    id: "QH1".into(),
+                    kind: ComponentKind::HeatSource { p_w: -40.0 },
+                    node_a: "COLD".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "RTH1".into(),
+                    kind: ComponentKind::ThermalResistor { r_th: 10.0 },
+                    node_a: "COLD".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "TA1".into(),
+                    kind: ComponentKind::ThermalAmbient { t_amb_c: 25.0 },
+                    node_a: "TAMB".into(),
+                    node_b: "GND".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+            ],
+        };
+        let resp = sim::run_simulation(&SimulationRequest {
+            circuit,
+            analysis: AnalysisKind::Dc,
+        });
+        assert!(!resp.ok, "temperatures below -273.15 °C must be refused");
     }
 }
