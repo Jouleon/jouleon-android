@@ -105,8 +105,47 @@ sealed class ComponentKind {
         @SerialName("t_amb_c") val tAmbC: Double,
     ) : ComponentKind()
 
+    @Serializable
+    @SerialName("device_heat")
+    data class DeviceHeat(
+        val device: String,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("fixed_temperature")
+    data class FixedTemperature(
+        @SerialName("t_c") val tC: Double,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("heat_source")
+    data class HeatSource(
+        @SerialName("p_w") val pW: Double,
+    ) : ComponentKind()
+
+    @Serializable
+    @SerialName("pi_controller")
+    data class PiController(
+        @SerialName("v_ref") val vRef: Double,
+        val kp: Double = 0.005,
+        val ki: Double = 60.0,
+        @SerialName("target_gate") val targetGate: String = "",
+        @SerialName("f_sample") val fSample: Double? = null,
+        @SerialName("duty_min") val dutyMin: Double = 0.05,
+        @SerialName("duty_max") val dutyMax: Double = 0.95,
+    ) : ComponentKind()
+
     fun isThermal(): Boolean =
-        this is ThermalResistor || this is ThermalCapacitor || this is ThermalAmbient
+        this is ThermalResistor ||
+            this is ThermalCapacitor ||
+            this is ThermalAmbient ||
+            this is DeviceHeat ||
+            this is FixedTemperature ||
+            this is HeatSource
+
+    fun isControl(): Boolean = this is PiController
+
+    fun isNonElectrical(): Boolean = isThermal() || isControl()
 }
 
 @Serializable
@@ -197,6 +236,8 @@ data class NamedScalar(
 data class TransientOutput(
     @SerialName("node_voltages") val nodeVoltages: List<SignalSeries>,
     @SerialName("element_currents") val elementCurrents: List<SignalSeries>,
+    @SerialName("control_signals") val controlSignals: List<SignalSeries> = emptyList(),
+    @SerialName("control_active") val controlActive: Boolean = false,
     @SerialName("t_stop") val tStop: Double,
     @SerialName("semiconductor_losses") val semiconductorLosses: SemiconductorLossOutput? = null,
 )
@@ -212,6 +253,7 @@ data class SemiconductorLossOutput(
     @SerialName("p_sources_w") val pSourcesW: Double,
     @SerialName("p_dissipated_w") val pDissipatedW: Double,
     val devices: List<DeviceLossEntry>,
+    @SerialName("thermal_nodes") val thermalNodes: List<NamedScalar> = emptyList(),
 )
 
 @Serializable

@@ -207,11 +207,11 @@ fun VoiceHudOverlay(
         ) {
             listOf(
                 "Tiefpass 1 kHz",
-                "Buck 24V auf 12V",
+                "Buck mit Regler",
                 "Buck mit Kühlkörper",
                 "Zeige Verluste",
                 "Bode-Diagramm",
-                "Setze R1 auf 4,7 kΩ",
+                "Feste Temperatur 60 Grad an CP",
             ).forEach { phrase ->
                 Text(
                     text = "“$phrase”",

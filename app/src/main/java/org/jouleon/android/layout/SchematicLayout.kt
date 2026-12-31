@@ -71,8 +71,8 @@ object SchematicLayout {
             )
         }
 
-        val electrical = circuit.components.filterNot { it.kind.isThermal() }
-        val thermal = circuit.components.filter { it.kind.isThermal() }
+        val electrical = circuit.components.filterNot { it.kind.isNonElectrical() }
+        val aux = circuit.components.filter { it.kind.isNonElectrical() }
 
         val orderedNets = orderNonGroundNets(electrical)
         val netColumnX = mutableMapOf<String, Float>()
@@ -219,19 +219,19 @@ object SchematicLayout {
             }
         }
 
-        // Lay out thermal network components in a dedicated compact horizontal strip below GND
-        // so adding R_th / C_th / T_amb never widens the electrical schematic in portrait mode.
+        // Lay out thermal network & closed-loop control components in a dedicated compact horizontal
+        // strip below GND so adding R_th / C_th / TF / DH / QH / CTRL never widens the electrical circuit.
         var bottomY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 72f else TOP_RAIL_Y
-        if (thermal.isNotEmpty()) {
-            val baseThermalY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 112f else TOP_RAIL_Y + 40f
+        if (aux.isNotEmpty()) {
+            val baseAuxY = if (electrical.isNotEmpty()) GROUND_RAIL_Y + 112f else TOP_RAIL_Y + 40f
             val maxPerRow = 3
-            val thermalPins = mutableMapOf<String, MutableList<GridPoint>>()
-            thermal.forEachIndexed { idx, comp ->
+            val auxPins = mutableMapOf<String, MutableList<GridPoint>>()
+            aux.forEachIndexed { idx, comp ->
                 val row = idx / maxPerRow
                 val col = idx % maxPerRow
                 val x0 = MARGIN_LEFT + col * THERMAL_COL_STEP
                 val x1 = x0 + THERMAL_COL_STEP - 28f
-                val y = baseThermalY + row * THERMAL_ROW_STEP_Y
+                val y = baseAuxY + row * THERMAL_ROW_STEP_Y
                 val pinA = GridPoint(x0, y)
                 val pinB = GridPoint(x1, y)
                 placed += PlacedComponent(
@@ -241,23 +241,23 @@ object SchematicLayout {
                     center = GridPoint((x0 + x1) * 0.5f, y),
                     orientation = Orientation.HORIZONTAL,
                 )
-                val na = normalizeNet(comp.nodeA)
-                val nb = normalizeNet(comp.nodeB)
-                thermalPins.getOrPut(na) { mutableListOf() }.add(pinA)
-                thermalPins.getOrPut(nb) { mutableListOf() }.add(pinB)
+                val prefix = if (comp.kind.isControl()) "CTRL:" else "TH:"
+                val na = "$prefix${normalizeNet(comp.nodeA)}"
+                val nb = "$prefix${normalizeNet(comp.nodeB)}"
+                auxPins.getOrPut(na) { mutableListOf() }.add(pinA)
+                auxPins.getOrPut(nb) { mutableListOf() }.add(pinB)
                 bottomY = max(bottomY, y + 66f)
             }
-            for ((tNet, pts) in thermalPins) {
+            for ((aNet, pts) in auxPins) {
                 if (pts.isEmpty()) continue
                 val first = pts.first()
-                badges += NetBadge("TH:$tNet", first, isGround = false)
+                badges += NetBadge(aNet, first, isGround = false)
                 if (pts.size >= 2) {
-                    // Connect pins sharing the same thermal node on a subtle bus segment.
                     for (i in 1 until pts.size) {
                         val a = pts[i - 1]
                         val b = pts[i]
                         if (kotlin.math.abs(a.y - b.y) < 1f) {
-                            wires += WireSegment("TH:$tNet", a, b)
+                            wires += WireSegment(aNet, a, b)
                         }
                     }
                 }

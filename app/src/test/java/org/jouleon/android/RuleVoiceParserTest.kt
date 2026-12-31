@@ -132,4 +132,39 @@ class RuleVoiceParserTest {
         assertEquals("thermal_ambient", ambAdd.kind)
         assertEquals(45.0, ambAdd.value, 1e-6)
     }
+
+    @Test
+    fun parsesDeviceHeatFixedTempHeatSourceAndPiController() {
+        val dh = RuleVoiceParser.parse("Verluste von Q1 an HS", empty)
+        assertTrue(dh is VoiceCommand.AddComponent)
+        val dhAdd = dh as VoiceCommand.AddComponent
+        assertEquals("device_heat", dhAdd.kind)
+        assertEquals("Q1", dhAdd.targetDevice)
+        assertEquals("HS", dhAdd.nodeA)
+
+        val tf = RuleVoiceParser.parse("Feste Temperatur 60 Grad an CP", empty)
+        assertTrue(tf is VoiceCommand.AddComponent)
+        val tfAdd = tf as VoiceCommand.AddComponent
+        assertEquals("fixed_temperature", tfAdd.kind)
+        assertEquals(60.0, tfAdd.value, 1e-6)
+        assertEquals("CP", tfAdd.nodeA)
+
+        val qh = RuleVoiceParser.parse("Wärmequelle 5 Watt an HS", empty)
+        assertTrue(qh is VoiceCommand.AddComponent)
+        val qhAdd = qh as VoiceCommand.AddComponent
+        assertEquals("heat_source", qhAdd.kind)
+        assertEquals(5.0, qhAdd.value, 1e-6)
+        assertEquals("HS", qhAdd.nodeA)
+
+        val buckReg = RuleVoiceParser.parse("Buck mit Regler 24V auf 12V", empty)
+        assertTrue(buckReg is VoiceCommand.LoadTemplate)
+        assertEquals("buck_regulated", (buckReg as VoiceCommand.LoadTemplate).template)
+
+        val ctrl = RuleVoiceParser.parse("Füge Regler 15 Volt auf Q1 ein", empty)
+        assertTrue(ctrl is VoiceCommand.AddComponent)
+        val ctrlAdd = ctrl as VoiceCommand.AddComponent
+        assertEquals("pi_controller", ctrlAdd.kind)
+        assertEquals(15.0, ctrlAdd.value, 1e-6)
+        assertEquals("Q1", ctrlAdd.targetDevice)
+    }
 }

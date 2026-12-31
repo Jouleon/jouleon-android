@@ -36,27 +36,37 @@ private data class CommandGroup(
     val examples: List<String>,
 )
 
+private enum class CatalogDomain {
+    ELECTRICAL,
+    CONTROL,
+    THERMAL,
+}
+
 private data class ComponentCatalogEntry(
     val prefix: String,
     val name: String,
     val unit: String,
-    val thermal: Boolean,
+    val domain: CatalogDomain,
     val exampleCommand: String,
 )
 
 private val COMPONENT_CATALOG = listOf(
-    ComponentCatalogEntry("R", "Widerstand", "Ω, kΩ, MΩ", false, "Füge Widerstand R2 4,7 kΩ zwischen OUT und Masse ein"),
-    ComponentCatalogEntry("C", "Kondensator", "pF, nF, µF, mF", false, "Füge Kondensator 100 µF zwischen OUT und Masse ein"),
-    ComponentCatalogEntry("L", "Spule / Induktivität", "nH, µH, mH, H", false, "Füge Spule 47 µH zwischen IN und OUT ein"),
-    ComponentCatalogEntry("V", "Spannungsquelle", "V, mV (DC/Sinus/Puls)", false, "Füge Spannungsquelle 24 Volt zwischen IN und Masse ein"),
-    ComponentCatalogEntry("I", "Stromquelle", "A, mA, µA", false, "Füge Stromquelle 100 mA zwischen IN und Masse ein"),
-    ComponentCatalogEntry("D", "Diode", "V_f (z. B. 0,7 V)", false, "Füge Diode zwischen SW und Masse ein"),
-    ComponentCatalogEntry("S", "Idealer Schalter", "R_on (Ω / mΩ)", false, "Füge Schalter zwischen IN und SW ein"),
-    ComponentCatalogEntry("Q", "MOSFET (Verluste)", "R_ds(on) (mΩ / Ω)", false, "Füge MOSFET 20 mΩ zwischen IN und SW ein"),
-    ComponentCatalogEntry("U", "OpAmp / Verstärker", "Gain / Faktor", false, "Verstärker Faktor 5"),
-    ComponentCatalogEntry("RTH", "Therm. Widerstand / Kühlkörper", "K/W", true, "Füge Kühlkörper 10 K/W zwischen Q1 und TAMB ein"),
-    ComponentCatalogEntry("CTH", "Thermische Kapazität", "J/K", true, "Füge thermische Kapazität 2,5 J/K zwischen HS und TAMB ein"),
-    ComponentCatalogEntry("TA", "Umgebungstemperatur", "°C (Grad)", true, "Umgebungstemperatur 40 Grad"),
+    ComponentCatalogEntry("R", "Widerstand", "Ω, kΩ, MΩ", CatalogDomain.ELECTRICAL, "Füge Widerstand R2 4,7 kΩ zwischen OUT und Masse ein"),
+    ComponentCatalogEntry("C", "Kondensator", "pF, nF, µF, mF", CatalogDomain.ELECTRICAL, "Füge Kondensator 100 µF zwischen OUT und Masse ein"),
+    ComponentCatalogEntry("L", "Spule / Induktivität", "nH, µH, mH, H", CatalogDomain.ELECTRICAL, "Füge Spule 47 µH zwischen IN und OUT ein"),
+    ComponentCatalogEntry("V", "Spannungsquelle", "V, mV (DC/Sinus/Puls)", CatalogDomain.ELECTRICAL, "Füge Spannungsquelle 24 Volt zwischen IN und Masse ein"),
+    ComponentCatalogEntry("I", "Stromquelle", "A, mA, µA", CatalogDomain.ELECTRICAL, "Füge Stromquelle 100 mA zwischen IN und Masse ein"),
+    ComponentCatalogEntry("D", "Diode", "V_f (z. B. 0,7 V)", CatalogDomain.ELECTRICAL, "Füge Diode zwischen SW und Masse ein"),
+    ComponentCatalogEntry("S", "Idealer Schalter", "R_on (Ω / mΩ)", CatalogDomain.ELECTRICAL, "Füge Schalter zwischen IN und SW ein"),
+    ComponentCatalogEntry("Q", "MOSFET (Verluste)", "R_ds(on) (mΩ / Ω)", CatalogDomain.ELECTRICAL, "Füge MOSFET 20 mΩ zwischen IN und SW ein"),
+    ComponentCatalogEntry("U", "OpAmp / Verstärker", "Gain / Faktor", CatalogDomain.ELECTRICAL, "Verstärker Faktor 5"),
+    ComponentCatalogEntry("CTRL", "PI-Regler (Closed-Loop)", "V_ref (V) → D(Q1) %", CatalogDomain.CONTROL, "Füge Regler 12 Volt ein"),
+    ComponentCatalogEntry("RTH", "Wärmewiderstand / Kühlkörper", "K/W", CatalogDomain.THERMAL, "Füge Kühlkörper 10 K/W zwischen Q1 und TAMB ein"),
+    ComponentCatalogEntry("CTH", "Wärmekapazität", "J/K", CatalogDomain.THERMAL, "Füge thermische Kapazität 2,5 J/K zwischen HS und TAMB ein"),
+    ComponentCatalogEntry("TA", "Umgebungstemperatur", "°C (Grad)", CatalogDomain.THERMAL, "Umgebungstemperatur 40 Grad"),
+    ComponentCatalogEntry("DH", "Verluste des Halbleiters", "P(Q1 / D1) → Knoten", CatalogDomain.THERMAL, "Verluste von Q1 an HS"),
+    ComponentCatalogEntry("TF", "Feste Temperatur / Kühlplatte", "°C (T_fix)", CatalogDomain.THERMAL, "Feste Temperatur 60 Grad an CP"),
+    ComponentCatalogEntry("QH", "Konstante Wärmequelle", "W (Watt)", CatalogDomain.THERMAL, "Wärmequelle 5 Watt an HS"),
 )
 
 private val HELP_GROUPS = listOf(
@@ -67,6 +77,7 @@ private val HELP_GROUPS = listOf(
             "Tiefpass 1 kHz",
             "Hochpass 500 Hz",
             "Buck 24V auf 12V",
+            "Buck mit Regler",
             "Buck mit Kühlkörper",
             "Tiefsetzsteller 48V auf 12V 100 kHz",
             "RLC Schwingkreis 5 kHz",
@@ -77,22 +88,22 @@ private val HELP_GROUPS = listOf(
         ),
     ),
     CommandGroup(
-        title = "2. Bauteile bauen & ändern",
-        description = "Alle 12 Bauteiltypen (elektrisch + thermisch) lassen sich per Sprache hinzufügen, ändern oder löschen:",
+        title = "2. Regler & thermisches Netz",
+        description = "Geschlossener PI-Regler (switching_transient_controlled) & komplettes thermisches Netz:",
         examples = listOf(
-            "Füge Widerstand R2 4,7 kΩ zwischen OUT und Masse ein",
-            "Neuer Kondensator 100 µF von OUT nach Masse",
+            "Buck mit Regler",
+            "Füge Regler 12 Volt ein",
+            "Setze CTRL1 auf 15 Volt",
+            "Verluste von Q1 an HS",
+            "Feste Temperatur 60 Grad an CP",
+            "Wärmequelle 5 Watt an HS",
             "Füge Kühlkörper 10 K/W zwischen Q1 und TAMB ein",
             "Umgebungstemperatur 45 Grad",
-            "Setze R1 auf 10 kΩ",
-            "Setze RTH1 auf 8 K/W",
-            "Lösche R2",
-            "Rückgängig",
         ),
     ),
     CommandGroup(
         title = "3. Simulation, Verluste & Temperatur",
-        description = "Alle Berechnungen (Transiente, AC-Bode, DC, Halbleiterverluste & gekoppelte Sperrschichttemperatur T_j) laufen lokal in jouleon-core:",
+        description = "Alle Berechnungen (Transiente, PI-Regelung, AC-Bode, DC, Verluste & gekoppelte Knoten-Temperaturen) laufen lokal in jouleon-core:",
         examples = listOf(
             "Simuliere 10 Millisekunden",
             "Zeige Bode-Diagramm",
@@ -109,6 +120,7 @@ private val HELP_GROUPS = listOf(
             "Nur Schaltplan",
             "Split Ansicht",
             "Zeige Ausgangsspannung",
+            "Rückgängig",
         ),
     ),
 )
@@ -137,12 +149,12 @@ fun HelpCommandDialog(
                 JouleonLogoMark(modifier = Modifier.size(30.dp))
                 Column {
                     Text(
-                        text = "Hilfe & alle Bauteile",
+                        text = "Jouleon Simple Schematic",
                         style = MaterialTheme.typography.titleMedium,
                         color = CyberPalette.TextPrimary,
                     )
                     Text(
-                        text = "Tippe ein Bauteil oder einen Befehl zum Ausprobieren",
+                        text = "Alle 16 Bauteile & Sprachbefehle (zum Ausprobieren antippen)",
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 10.sp,
                         color = CyberPalette.TextSecondary,
@@ -158,7 +170,7 @@ fun HelpCommandDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Complete catalog of all 12 voice-controllable electrical & thermal components
+                // Complete catalog of all 16 voice-controllable electrical, control & thermal components
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Verfügbare Bauteile (${COMPONENT_CATALOG.size} Typen)",
@@ -167,13 +179,17 @@ fun HelpCommandDialog(
                         fontSize = 12.sp,
                     )
                     Text(
-                        text = "Elektrisch (Gold) & Thermisch (Orange) — zum Einfügen antippen:",
+                        text = "Elektrisch (Gold), Regler (Grün) & Thermisch (Orange):",
                         style = MaterialTheme.typography.bodySmall,
                         color = CyberPalette.TextSecondary,
                         fontSize = 11.sp,
                     )
                     COMPONENT_CATALOG.forEach { entry ->
-                        val accent = if (entry.thermal) CyberPalette.NeonMagenta else CyberPalette.NeonCyan
+                        val accent = when (entry.domain) {
+                            CatalogDomain.ELECTRICAL -> CyberPalette.NeonCyan
+                            CatalogDomain.CONTROL -> CyberPalette.MatrixEmerald
+                            CatalogDomain.THERMAL -> CyberPalette.NeonMagenta
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

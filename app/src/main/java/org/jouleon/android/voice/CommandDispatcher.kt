@@ -77,10 +77,18 @@ object CommandDispatcher {
             val updated = current.copy(
                 components = current.components.filterNot { it.id.equals(id, ignoreCase = true) } + comp,
             )
+            // Ensure closed-loop PI controller has enough transient duration to show regulation cleanly.
+            val nextAnalysis = if (kind is ComponentKind.PiController) {
+                val curTr = currentAnalysis as? AnalysisKind.Transient
+                val stop = maxOf(curTr?.tStop ?: 0.0, 8e-3)
+                AnalysisKind.Transient(tStop = stop, tJC = curTr?.tJC ?: 25.0)
+            } else {
+                currentAnalysis
+            }
             DispatchOutcome(
                 circuit = updated,
                 message = "Added $id (${SiFormat.formatComponentValue(kind)}) ${comp.nodeA}–${comp.nodeB}",
-                runAnalysis = currentAnalysis,
+                runAnalysis = nextAnalysis,
                 circuitChanged = true,
             )
         }
@@ -240,6 +248,10 @@ object CommandDispatcher {
             "thermal_resistor" -> "RTH"
             "thermal_capacitor" -> "CTH"
             "thermal_ambient" -> "TA"
+            "device_heat" -> "DH"
+            "fixed_temperature" -> "TF"
+            "heat_source" -> "QH"
+            "pi_controller" -> "CTRL"
             else -> "X"
         }
         val used = circuit.components.map { it.id.uppercase() }.toSet()
@@ -278,6 +290,13 @@ object CommandDispatcher {
         "thermal_resistor" -> ComponentKind.ThermalResistor(rTh = cmd.value.coerceAtLeast(0.01))
         "thermal_capacitor" -> ComponentKind.ThermalCapacitor(cTh = cmd.value.coerceAtLeast(1e-4))
         "thermal_ambient" -> ComponentKind.ThermalAmbient(tAmbC = cmd.value.coerceIn(-40.0, 150.0))
+        "device_heat" -> ComponentKind.DeviceHeat(device = (cmd.targetDevice ?: "Q1").uppercase())
+        "fixed_temperature" -> ComponentKind.FixedTemperature(tC = cmd.value.coerceIn(-40.0, 200.0))
+        "heat_source" -> ComponentKind.HeatSource(pW = cmd.value)
+        "pi_controller" -> ComponentKind.PiController(
+            vRef = cmd.value.coerceAtLeast(0.1),
+            targetGate = (cmd.targetDevice ?: cmd.nodeB).uppercase(),
+        )
         else -> ComponentKind.Resistor(r = cmd.value.coerceAtLeast(1e-6))
     }
 
@@ -303,6 +322,10 @@ object CommandDispatcher {
             is ComponentKind.ThermalResistor -> kind.copy(rTh = value.coerceAtLeast(0.01))
             is ComponentKind.ThermalCapacitor -> kind.copy(cTh = value.coerceAtLeast(1e-4))
             is ComponentKind.ThermalAmbient -> kind.copy(tAmbC = value.coerceIn(-40.0, 150.0))
+            is ComponentKind.DeviceHeat -> kind
+            is ComponentKind.FixedTemperature -> kind.copy(tC = value.coerceIn(-40.0, 200.0))
+            is ComponentKind.HeatSource -> kind.copy(pW = value)
+            is ComponentKind.PiController -> kind.copy(vRef = value.coerceAtLeast(0.1))
         }
 
     private fun updateWaveform(w: SourceWaveform, value: Double, unitHint: String?): SourceWaveform =

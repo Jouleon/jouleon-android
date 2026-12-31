@@ -437,6 +437,168 @@ mod tests {
             d1.t_j_c,
             expected_d1
         );
+        // Verify all named thermal nodes (HS, Q1, D1) are reported with exact temperatures.
+        let hs = losses
+            .thermal_nodes
+            .iter()
+            .find(|n| n.name == "HS")
+            .expect("HS thermal node temperature must be reported");
+        assert!(
+            (hs.value - t_hs).abs() < 1e-3,
+            "T(HS)={} vs analytical {}",
+            hs.value,
+            t_hs
+        );
+    }
+
+    /// Independent verification: closed-loop PI controller regulates a 24 V -> 12 V buck
+    /// converter starting from duty=0.25 up to V(OUT) ~= 12 V and emits the D(Q1) trace.
+    #[test]
+    fn buck_regulated_pi_controller_tracks_reference_voltage() {
+        let tpl = templates::build_template(&TemplateRequest {
+            template: "buck_regulated".into(),
+            param_a: Some(24.0),
+            param_b: Some(12.0),
+            f_sw: Some(50_000.0),
+        });
+        assert!(tpl.ok);
+        let req = SimulationRequest {
+            circuit: tpl.circuit.unwrap(),
+            analysis: AnalysisKind::Transient {
+                t_stop: 8e-3,
+                max_points: 500,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "buck_regulated error: {:?}", resp.error);
+        let tr = resp.transient.unwrap();
+        assert!(tr.control_active, "closed-loop controller must be active");
+        assert!(
+            !tr.control_signals.is_empty(),
+            "controller must emit D(Q1) duty cycle trace"
+        );
+        let out = tr.node_voltages.iter().find(|s| s.target == "OUT").unwrap();
+        let v_final = *out.values.last().unwrap();
+        assert!(
+            (v_final - 12.0).abs() < 0.8,
+            "regulated V(OUT)={v_final} V should track 12 V reference"
+        );
+        let duty_trace = &tr.control_signals[0];
+        assert_eq!(duty_trace.label, "D(Q1)");
+        let d_final = *duty_trace.values.last().unwrap();
+        assert!(
+            d_final > 45.0 && d_final < 65.0,
+            "steady-state duty {d_final}% should settle near 52-55%"
+        );
+    }
+
+    /// Independent closed-form verification: DeviceHeat + FixedTemperature (cold plate at 60 C)
+    /// + HeatSource (3 W) + ThermalResistor (10 K/W) satisfy T_j = 60 + 10 * (P_Q1 + 3).
+    #[test]
+    fn fixed_temperature_heat_source_and_device_heat_match_closed_form() {
+        use crate::model::{CircuitSpec, ComponentKind, ComponentSpec, SourceWaveform};
+        let circuit = CircuitSpec {
+            name: "Cold Plate Thermal Check".into(),
+            components: vec![
+                ComponentSpec {
+                    id: "V1".into(),
+                    kind: ComponentKind::VoltageSource {
+                        waveform: SourceWaveform::Dc { value: 20.0 },
+                    },
+                    node_a: "IN".into(),
+                    node_b: "GND".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "Q1".into(),
+                    kind: ComponentKind::Mosfet {
+                        f_sw: 20_000.0,
+                        duty: 0.5,
+                        r_on: 0.1,
+                        r_off: 1e6,
+                        body_v_f0: 0.7,
+                        complementary: false,
+                        e_on_ref: 0.0,
+                        e_off_ref: 0.0,
+                    },
+                    node_a: "IN".into(),
+                    node_b: "OUT".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "R1".into(),
+                    kind: ComponentKind::Resistor { r: 10.0 },
+                    node_a: "OUT".into(),
+                    node_b: "GND".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "DH1".into(),
+                    kind: ComponentKind::DeviceHeat {
+                        device: "Q1".into(),
+                    },
+                    node_a: "CASE".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "QH1".into(),
+                    kind: ComponentKind::HeatSource { p_w: 3.0 },
+                    node_a: "CASE".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "RTH1".into(),
+                    kind: ComponentKind::ThermalResistor { r_th: 10.0 },
+                    node_a: "CASE".into(),
+                    node_b: "CP".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                ComponentSpec {
+                    id: "TF1".into(),
+                    kind: ComponentKind::FixedTemperature { t_c: 60.0 },
+                    node_a: "CP".into(),
+                    node_b: "TAMB".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+            ],
+        };
+        let req = SimulationRequest {
+            circuit,
+            analysis: AnalysisKind::Transient {
+                t_stop: 1e-3,
+                max_points: 400,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "thermal check error: {:?}", resp.error);
+        let losses = resp.transient.unwrap().semiconductor_losses.unwrap();
+        assert!(losses.coupled);
+        let q1 = &losses.devices[0];
+        let expected_tj = 60.0 + 10.0 * (q1.total_w + 3.0);
+        assert!(
+            (q1.t_j_c - expected_tj).abs() < 1e-3,
+            "Q1 T_j={} vs closed form {}",
+            q1.t_j_c,
+            expected_tj
+        );
+        assert!(losses.thermal_nodes.iter().any(|n| n.name == "CASE"));
+        assert!(losses
+            .thermal_nodes
+            .iter()
+            .any(|n| n.name == "CP" && (n.value - 60.0).abs() < 1e-6));
     }
 
     /// Missing ground is caught cleanly without panicking.

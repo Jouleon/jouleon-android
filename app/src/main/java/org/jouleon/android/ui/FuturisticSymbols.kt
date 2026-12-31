@@ -89,6 +89,10 @@ object FuturisticSymbols {
                 is ComponentKind.ThermalResistor -> drawRoundedThermalResistor(center, bodyHalf, h, accent, pulsePhase)
                 is ComponentKind.ThermalCapacitor -> drawRoundedThermalCapacitor(center, bodyHalf, h, accent, pulsePhase)
                 is ComponentKind.ThermalAmbient -> drawRoundedThermalAmbient(center, bodyHalf, h, accent, pulsePhase)
+                is ComponentKind.DeviceHeat -> drawRoundedDeviceHeat(center, bodyHalf, h, accent, pulsePhase)
+                is ComponentKind.FixedTemperature -> drawRoundedFixedTemp(center, bodyHalf, h, accent, pulsePhase)
+                is ComponentKind.HeatSource -> drawRoundedHeatSource(center, bodyHalf, h, accent, pulsePhase)
+                is ComponentKind.PiController -> drawRoundedPiController(center, bodyHalf, h, accent, pulsePhase)
             }
         }
     }
@@ -649,6 +653,156 @@ object FuturisticSymbols {
         val bulbY = center.y + r * 0.32f
         drawLine(accent, Offset(center.x, stemTop), Offset(center.x, bulbY), strokeWidth = 3.0f, cap = StrokeCap.Round)
         drawCircle(accent, radius = (r * 0.22f).coerceAtLeast(3.2f), center = Offset(center.x, bulbY))
+    }
+
+    /**
+     * Rounded semiconductor heat-injection coupler ("Verluste des Halbleiters"):
+     * chip die pad emitting thermal flux arrow into the thermal network.
+     */
+    private fun DrawScope.drawRoundedDeviceHeat(
+        center: Offset,
+        bodyHalf: Float,
+        h: Float,
+        accent: Color,
+        pulsePhase: Float,
+    ) {
+        val boxW = bodyHalf * 1.65f
+        val boxH = h * 1.95f
+        val tl = Offset(center.x - boxW * 0.5f, center.y - boxH * 0.5f)
+        val r = CornerRadius(boxH * 0.42f, boxH * 0.42f)
+
+        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(tl.x, center.y), accent, 2.2f)
+        drawGlowingLine(Offset(tl.x + boxW, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.2f)
+
+        drawRoundRect(accent.copy(alpha = 0.16f + 0.12f * pulsePhase), tl, Size(boxW, boxH), r)
+        drawRoundRect(accent, tl, Size(boxW, boxH), r, style = Stroke(width = 2.4f))
+
+        // Directional heat-transfer arrow from semiconductor into thermal node
+        val a = bodyHalf * 0.46f
+        drawLine(accent, Offset(center.x - a, center.y), Offset(center.x + a, center.y), 2.5f, StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(center.x + a * 0.25f, center.y - h * 0.48f)
+            lineTo(center.x + a, center.y)
+            lineTo(center.x + a * 0.25f, center.y + h * 0.48f)
+        }
+        drawPath(head, accent, style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(CyberPalette.NeonCyan, radius = 3.2f, center = Offset(center.x - a, center.y))
+    }
+
+    /**
+     * Rounded fixed-temperature cold-plate boundary symbol ("Feste Temperatur").
+     */
+    private fun DrawScope.drawRoundedFixedTemp(
+        center: Offset,
+        bodyHalf: Float,
+        h: Float,
+        accent: Color,
+        pulsePhase: Float,
+    ) {
+        val boxW = bodyHalf * 1.60f
+        val boxH = h * 1.85f
+        val tl = Offset(center.x - boxW * 0.5f, center.y - boxH * 0.5f)
+        val r = CornerRadius(boxH * 0.36f, boxH * 0.36f)
+
+        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(tl.x, center.y), accent, 2.2f)
+        drawGlowingLine(Offset(tl.x + boxW, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.2f)
+
+        drawRoundRect(CyberPalette.PanelSurface.copy(alpha = 0.94f), tl, Size(boxW, boxH), r)
+        drawRoundRect(accent.copy(alpha = 0.25f * pulsePhase), tl, Size(boxW, boxH), r)
+        drawRoundRect(accent, tl, Size(boxW, boxH), r, style = Stroke(width = 2.5f))
+
+        // Horizontal clamped-temperature double bar (=) representing fixed T_fix
+        val w = boxW * 0.34f
+        val dy = h * 0.28f
+        drawLine(accent, Offset(center.x - w, center.y - dy), Offset(center.x + w, center.y - dy), 2.5f, StrokeCap.Round)
+        drawLine(accent, Offset(center.x - w, center.y + dy), Offset(center.x + w, center.y + dy), 2.5f, StrokeCap.Round)
+    }
+
+    /**
+     * Rounded constant heat source symbol ("Wärmequelle", W) with radiant thermal core.
+     */
+    private fun DrawScope.drawRoundedHeatSource(
+        center: Offset,
+        bodyHalf: Float,
+        h: Float,
+        accent: Color,
+        pulsePhase: Float,
+    ) {
+        val r = (bodyHalf * 0.74f).coerceAtLeast(h * 1.32f)
+        val tl = Offset(center.x - r, center.y - r)
+        val sz = Size(r * 2f, r * 2f)
+        val corner = CornerRadius(r * 0.72f, r * 0.72f)
+
+        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(center.x - r, center.y), accent, 2.2f)
+        drawGlowingLine(Offset(center.x + r, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.2f)
+
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.42f * pulsePhase), CyberPalette.PanelSurface.copy(alpha = 0.94f)),
+                center = center,
+                radius = r * 1.1f,
+            ),
+            topLeft = tl,
+            size = sz,
+            cornerRadius = corner,
+        )
+        drawRoundRect(accent, tl, sz, corner, style = Stroke(width = 2.5f))
+
+        // 3 rounded heat-flux waves inside
+        for (k in -1..1) {
+            val y = center.y + k * r * 0.34f
+            val wave = Path().apply {
+                moveTo(center.x - r * 0.42f, y)
+                quadraticTo(center.x - r * 0.14f, y - r * 0.18f, center.x, y)
+                quadraticTo(center.x + r * 0.14f, y + r * 0.18f, center.x + r * 0.42f, y)
+            }
+            drawPath(wave, accent, style = Stroke(width = 2.0f, cap = StrokeCap.Round))
+        }
+    }
+
+    /**
+     * Rounded closed-loop PI controller block ("PI-Regler") with feedback loop arc.
+     */
+    private fun DrawScope.drawRoundedPiController(
+        center: Offset,
+        bodyHalf: Float,
+        h: Float,
+        accent: Color,
+        pulsePhase: Float,
+    ) {
+        val boxW = bodyHalf * 1.92f
+        val boxH = h * 2.15f
+        val tl = Offset(center.x - boxW * 0.5f, center.y - boxH * 0.5f)
+        val r = CornerRadius(boxH * 0.38f, boxH * 0.38f)
+
+        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(tl.x, center.y), accent, 2.4f)
+        drawGlowingLine(Offset(tl.x + boxW, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.4f)
+
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(accent.copy(alpha = 0.24f), CyberPalette.PanelSurface.copy(alpha = 0.94f)),
+                startY = tl.y,
+                endY = tl.y + boxH,
+            ),
+            topLeft = tl,
+            size = Size(boxW, boxH),
+            cornerRadius = r,
+        )
+        drawRoundRect(accent.copy(alpha = 0.32f), tl, Size(boxW, boxH), r, style = Stroke(width = 6f))
+        drawRoundRect(accent, tl, Size(boxW, boxH), r, style = Stroke(width = 2.5f))
+
+        // Closed-loop step-response + feedback indicator inside the PI block
+        val sx = boxW * 0.32f
+        val sy = boxH * 0.24f
+        val curve = Path().apply {
+            moveTo(center.x - sx, center.y + sy)
+            quadraticTo(center.x - sx * 0.3f, center.y - sy * 1.25f, center.x + sx * 0.2f, center.y - sy * 0.45f)
+            quadraticTo(center.x + sx * 0.6f, center.y - sy * 0.2f, center.x + sx, center.y - sy * 0.35f)
+        }
+        drawPath(curve, accent.copy(alpha = 0.7f + 0.3f * pulsePhase), style = Stroke(width = 2.2f, cap = StrokeCap.Round))
+        drawCircle(CyberPalette.NeonCyan, radius = 3.0f, center = Offset(center.x - sx, center.y + sy))
+        drawTerminalPad(Offset(center.x - bodyHalf, center.y), accent)
+        drawTerminalPad(Offset(center.x + bodyHalf, center.y), accent)
     }
 
     /**

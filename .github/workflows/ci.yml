@@ -58,7 +58,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.release_sign.outputs.signed == 'true' && 'jouleon-pulse-release-signed-apk' || 'jouleon-pulse-debug-apk' }}
+          name: ${{ steps.release_sign.outputs.signed == 'true' && 'jouleon-simple-schematic-release-signed-apk' || 'jouleon-simple-schematic-debug-apk' }}
           path: ${{ steps.release_sign.outputs.apk_path }}
 
       - name: Publish GitHub Release APK on tag
@@ -70,14 +70,14 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$SIGNED" == "true" ]]; then
-            APK_NAME="jouleon-pulse-${TAG}-signed.apk"
-            TITLE="Jouleon S ${TAG} (Signed Release APK)"
+            APK_NAME="jouleon-simple-schematic-${TAG}-signed.apk"
+            TITLE="Jouleon Simple Schematic ${TAG} (Signed Release APK)"
           else
-            APK_NAME="jouleon-pulse-${TAG}.apk"
-            TITLE="Jouleon S ${TAG} (Debug Test APK)"
+            APK_NAME="jouleon-simple-schematic-${TAG}.apk"
+            TITLE="Jouleon Simple Schematic ${TAG} (Debug Test APK)"
           fi
           cp "$APK_PATH" "$APK_NAME"
           gh release create "$TAG" "$APK_NAME" \
             --prerelease \
             --title "$TITLE" \
-            --notes "Voice-first Android circuit & electro-thermal simulator powered by jouleon-core v5.0.1 and on-device Gemini Nano (API 26+ / arm64-v8a & x86_64)."
+            --notes "Voice-first Android circuit, closed-loop PI controller & electro-thermal simulator powered by jouleon-core v5.0.1 and on-device Gemini Nano (API 26+ / arm64-v8a & x86_64)."

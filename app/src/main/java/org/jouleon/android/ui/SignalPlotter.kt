@@ -100,10 +100,15 @@ fun SignalPlotter(
                 Text(
                     text = when {
                         showLossesPanel && losses != null -> "VERLUSTE & THERMIK"
+                        simulation?.transient?.controlActive == true -> "PLOT // PI-REGLER AKTIV"
                         isPlotFullscreen -> "PLOT // FULLSCREEN"
                         else -> "PLOT // SIGNAL"
                     },
-                    color = CyberPalette.NeonCyan,
+                    color = if (simulation?.transient?.controlActive == true && !showLossesPanel) {
+                        CyberPalette.MatrixEmerald
+                    } else {
+                        CyberPalette.NeonCyan
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 10.sp,
                     maxLines = 1,
@@ -297,6 +302,30 @@ private fun SemiconductorLossBoard(
             }
         }
 
+        // All solved thermal node temperatures (e.g. T(HS), T(CP), T(Q1), T(D1)) from jouleon-core
+        if (losses.thermalNodes.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                losses.thermalNodes.forEach { node ->
+                    Text(
+                        text = "T(${node.name}) ${SiFormat.formatTempC(node.value)}",
+                        color = CyberPalette.NeonMagenta,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CyberPalette.PanelElevated)
+                            .border(1.dp, CyberPalette.NeonMagenta.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+
         // Legend
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -332,7 +361,7 @@ private fun SemiconductorLossBoard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        dev.tJC?.let { tj ->
+                        dev.tJC.let { tj ->
                             val tempColor = when {
                                 tj >= 125.0 -> CyberPalette.ErrorRed
                                 tj >= 90.0 -> CyberPalette.NeonMagenta
@@ -458,7 +487,7 @@ private fun ColumnScope.TransientOscilloscope(
     onToggleTrace: (String) -> Unit,
     diagnosticsTag: String,
 ) {
-    val allSeries = remember(output) { output.nodeVoltages + output.elementCurrents }
+    val allSeries = remember(output) { output.nodeVoltages + output.elementCurrents + output.controlSignals }
     val activeSeries = remember(allSeries, enabledTraces) {
         val selected = allSeries.filter { it.label in enabledTraces || it.target in enabledTraces }
         selected.ifEmpty { output.nodeVoltages.take(2).ifEmpty { allSeries.take(2) } }

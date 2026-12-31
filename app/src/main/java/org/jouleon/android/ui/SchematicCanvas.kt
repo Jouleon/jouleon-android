@@ -220,10 +220,12 @@ fun SchematicCanvas(
                     drawRoundedGround(pt, fit.scale)
                 } else {
                     val isThermalBadge = badge.net.startsWith("TH:")
-                    val displayNet = if (isThermalBadge) badge.net.removePrefix("TH:") else badge.net
+                    val isControlBadge = badge.net.startsWith("CTRL:")
+                    val displayNet = badge.net.removePrefix("TH:").removePrefix("CTRL:")
                     val isProbed = probedTarget != null && probedTarget.equals(displayNet, ignoreCase = true)
                     val accent = when {
                         isProbed -> CyberPalette.NeonCyan
+                        isControlBadge -> CyberPalette.MatrixEmerald
                         isThermalBadge -> CyberPalette.NeonMagenta
                         else -> CyberPalette.PlasmaAmber
                     }
@@ -238,15 +240,19 @@ fun SchematicCanvas(
                     drawCircle(CyberPalette.VoidBg, radius = 5f, center = pt)
                     drawCircle(accent, radius = 3.5f, center = pt)
 
-                    val text = if (isThermalBadge) {
-                        val tj = deviceJunctionTempsC[displayNet]
-                        if (tj != null) "$displayNet · ${SiFormat.formatTempC(tj)}" else displayNet
-                    } else {
-                        val voltage = nodeTelemetryVolts[displayNet]
-                        if (voltage != null) {
-                            "$displayNet · ${SiFormat.format(voltage, "V", 2)}"
-                        } else {
-                            displayNet
+                    val text = when {
+                        isThermalBadge -> {
+                            val tNode = deviceJunctionTempsC[displayNet]
+                            if (tNode != null) "$displayNet · ${SiFormat.formatTempC(tNode)}" else displayNet
+                        }
+                        isControlBadge -> displayNet
+                        else -> {
+                            val voltage = nodeTelemetryVolts[displayNet]
+                            if (voltage != null) {
+                                "$displayNet · ${SiFormat.format(voltage, "V", 2)}"
+                            } else {
+                                displayNet
+                            }
                         }
                     }
                     badgePaint.color = accent.toArgb()
@@ -322,9 +328,12 @@ private fun DrawScope.drawRoundedNetWires(
     val byNet = wires.groupBy { it.net }
     for ((net, segments) in byNet) {
         val isThermal = net.startsWith("TH:")
-        val isProbed = probedTarget != null && probedTarget.equals(net.removePrefix("TH:"), ignoreCase = true)
+        val isControl = net.startsWith("CTRL:")
+        val cleanNet = net.removePrefix("TH:").removePrefix("CTRL:")
+        val isProbed = probedTarget != null && probedTarget.equals(cleanNet, ignoreCase = true)
         val wireColor = when {
             net == "GND" -> CyberPalette.TextMuted
+            isControl -> CyberPalette.MatrixEmerald.copy(alpha = 0.85f)
             isThermal -> CyberPalette.NeonMagenta.copy(alpha = 0.75f)
             isProbed -> CyberPalette.NeonCyan
             else -> CyberPalette.WireBlue
@@ -361,8 +370,8 @@ private fun DrawScope.drawRoundedNetWires(
             )
         }
 
-        // Animated signal photons along active electrical (non-GND, non-thermal) segments
-        if (net != "GND" && !isThermal) {
+        // Animated signal photons along active electrical (non-GND, non-thermal, non-control) segments
+        if (net != "GND" && !isThermal && !isControl) {
             for (wire in segments) {
                 val p1 = fit.toScreen(wire.start)
                 val p2 = fit.toScreen(wire.end)
@@ -493,6 +502,7 @@ private fun DrawScope.drawPlacedComponent(
 
     val accent = when {
         isProbed -> CyberPalette.NeonCyan
+        comp.spec.kind.isControl() -> CyberPalette.MatrixEmerald
         comp.spec.kind.isThermal() -> CyberPalette.NeonMagenta
         comp.spec.kind is ComponentKind.VoltageSource || comp.spec.kind is ComponentKind.CurrentSource -> CyberPalette.PlasmaAmber
         comp.spec.kind is ComponentKind.Switch || comp.spec.kind is ComponentKind.Mosfet -> CyberPalette.NeonMagenta

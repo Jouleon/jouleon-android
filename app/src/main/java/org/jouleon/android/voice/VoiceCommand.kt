@@ -21,7 +21,7 @@ sealed class VoiceCommand {
     @Serializable
     @SerialName("add_component")
     data class AddComponent(
-        /** One of: resistor, capacitor, inductor, voltage_source, current_source, diode, switch, mosfet */
+        /** Electrical, thermal, or control component kind key. */
         val kind: String,
         val id: String? = null,
         val value: Double,
@@ -30,6 +30,7 @@ sealed class VoiceCommand {
         @SerialName("waveform_kind") val waveformKind: String? = null,
         @SerialName("frequency_hz") val frequencyHz: Double? = null,
         val duty: Double? = null,
+        @SerialName("target_device") val targetDevice: String? = null,
     ) : VoiceCommand()
 
     @Serializable
@@ -131,6 +132,7 @@ data class NanoCommandJson(
                 nodeA = nodeA.uppercase(),
                 nodeB = nodeB.uppercase(),
                 frequencyHz = fSw,
+                targetDevice = target?.uppercase(),
             )
         } else {
             VoiceCommand.Unknown(raw, "Incomplete add_component fields")

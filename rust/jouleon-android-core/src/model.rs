@@ -135,8 +135,39 @@ pub enum ComponentKind {
     ThermalResistor { r_th: f64 },
     /// Thermal heat capacity (thermal mass) in J/K (> 0) at thermal node `node_a` to ambient `node_b`.
     ThermalCapacitor { c_th: f64 },
-    /// Fixed ambient temperature reference in °C (connected to `"TAMB"` / `"AMBIENT"`).
+    /// Ambient temperature reference in °C (connected to `"TAMB"` / `"AMBIENT"`).
     ThermalAmbient { t_amb_c: f64 },
+    /// Explicit semiconductor loss coupling ("Verluste des Halbleiters"): injects the losses of
+    /// electrical device `device` (e.g. `"Q1"`, `"D1"`) into thermal node `node_a`.
+    DeviceHeat { device: String },
+    /// Fixed temperature boundary condition in °C (e.g. cold plate / coolant) at thermal node `node_a`.
+    FixedTemperature { t_c: f64 },
+    /// Constant thermal heat source in W (e.g. inductor/core loss) injected into thermal node `node_a`.
+    HeatSource { p_w: f64 },
+    /// Closed-loop digital PI voltage controller executed by `jouleon_core::circuit::Circuit::switching_transient_controlled`.
+    /// Reads voltage `V(node_a)` relative to GND and drives PWM duty of `target_gate` (or `node_b`).
+    PiController {
+        /// Reference output voltage in V.
+        v_ref: f64,
+        /// Proportional gain in 1/V (default 0.03).
+        #[serde(default = "default_kp")]
+        kp: f64,
+        /// Integral gain in 1/(V·s) (default 180.0).
+        #[serde(default = "default_ki")]
+        ki: f64,
+        /// Controlled MOSFET or switch identifier (e.g. `"Q1"`); empty auto-selects first PWM gate.
+        #[serde(default)]
+        target_gate: String,
+        /// Optional sampling frequency in Hz (default = switching frequency of target gate).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        f_sample: Option<f64>,
+        /// Minimum duty cycle (dimensionless, default 0.05).
+        #[serde(default = "default_duty_min")]
+        duty_min: f64,
+        /// Maximum duty cycle (dimensionless, default 0.95).
+        #[serde(default = "default_duty_max")]
+        duty_max: f64,
+    },
 }
 
 impl ComponentKind {
@@ -147,8 +178,37 @@ impl ComponentKind {
             ComponentKind::ThermalResistor { .. }
                 | ComponentKind::ThermalCapacitor { .. }
                 | ComponentKind::ThermalAmbient { .. }
+                | ComponentKind::DeviceHeat { .. }
+                | ComponentKind::FixedTemperature { .. }
+                | ComponentKind::HeatSource { .. }
         )
     }
+
+    /// True for closed-loop control components (solved via `switching_transient_controlled`).
+    pub fn is_control(&self) -> bool {
+        matches!(self, ComponentKind::PiController { .. })
+    }
+
+    /// True for components that are not stamped into the electrical MNA matrix.
+    pub fn is_non_electrical(&self) -> bool {
+        self.is_thermal() || self.is_control()
+    }
+}
+
+fn default_kp() -> f64 {
+    0.005
+}
+
+fn default_ki() -> f64 {
+    60.0
+}
+
+fn default_duty_min() -> f64 {
+    0.05
+}
+
+fn default_duty_max() -> f64 {
+    0.95
 }
 
 fn default_vf0() -> f64 {
@@ -327,6 +387,12 @@ pub struct TransientOutput {
     pub node_voltages: Vec<SignalSeries>,
     /// Element current traces (A).
     pub element_currents: Vec<SignalSeries>,
+    /// Optional closed-loop controller traces (e.g. PWM duty cycle `"D(Q1)"` in `%`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub control_signals: Vec<SignalSeries>,
+    /// True when closed-loop control (`switching_transient_controlled`) was active.
+    #[serde(default)]
+    pub control_active: bool,
     /// Duration of the simulation in s.
     pub t_stop: f64,
     /// Semiconductor loss breakdown computed by `jouleon_core::circuit::losses::circuit_losses`
@@ -359,6 +425,9 @@ pub struct SemiconductorLossOutput {
     pub p_dissipated_w: f64,
     /// Per-device loss breakdown.
     pub devices: Vec<DeviceLossEntry>,
+    /// Steady-state temperatures in °C of all named thermal nodes (e.g. `"HS"`, `"Q1"`, `"D1"`, `"CP"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thermal_nodes: Vec<NamedScalar>,
 }
 
 /// Period-average losses of one semiconductor device (MOSFET, switch, or diode) in W.

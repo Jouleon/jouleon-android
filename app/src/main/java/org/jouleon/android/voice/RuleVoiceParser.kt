@@ -17,13 +17,72 @@ object RuleVoiceParser {
         if (text.isEmpty()) return VoiceCommand.Unknown(rawTranscript, "Empty transcript")
         val lower = text.lowercase(Locale.ROOT)
 
-        // 1. Help / Losses / Junction Temperature / Ambient / Undo / Clear / View mode
+        // 1. Help / Explicit Thermal Elements / Losses / Junction Temperature / Undo / Clear / View mode
         if (lower.contains("hilfe") || lower.contains("befehle") || lower == "help" || lower.contains("commands")) {
             return VoiceCommand.ShowHelp
         }
+
+        // Explicit DeviceHeat coupling ("Verluste von Q1 an HS", "Halbleiterverluste Q1 an CASE")
+        val hasDeviceRef = Regex("""\b([qdsm]\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+        if ((lower.contains("verlust") || lower.contains("device heat")) &&
+            (hasDeviceRef != null || lower.contains("füge") || lower.contains("an "))
+        ) {
+            val device = hasDeviceRef
+                ?: circuit.components.firstOrNull {
+                    it.kind is org.jouleon.android.bridge.ComponentKind.Mosfet ||
+                        it.kind is org.jouleon.android.bridge.ComponentKind.Diode ||
+                        it.kind is org.jouleon.android.bridge.ComponentKind.Switch
+                }?.id ?: "Q1"
+            val targetNode = Regex("""\b(?:an|auf|zu|nach|at|to)\s+(?:knoten\s+)?([a-z][a-z0-9_]*)""")
+                .find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+                ?.takeUnless { it == device } ?: "HS"
+            return VoiceCommand.AddComponent(
+                kind = "device_heat",
+                id = Regex("""\b(dh\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT),
+                value = 0.0,
+                nodeA = targetNode,
+                nodeB = "TAMB",
+                targetDevice = device,
+            )
+        }
+
         if (lower.contains("verlust") || lower.contains("halbleiterverlust") || lower.contains("losses") || lower.contains("loss")) {
             return VoiceCommand.ShowLosses
         }
+
+        // Fixed temperature boundary ("Feste Temperatur 60 Grad an CP", "Festtemperatur 50°C")
+        if (lower.contains("feste temperatur") || lower.contains("festtemperatur") ||
+            lower.contains("fixed temperature") || lower.contains("kühlplatte") || lower.contains("cold plate")
+        ) {
+            val deg = Regex("""(-?\d+(?:[.,]\d+)?)""")
+                .find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: 60.0
+            val node = Regex("""\b(?:an|auf|at)\s+(?:knoten\s+)?([a-z][a-z0-9_]*)""")
+                .find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT) ?: "CP"
+            return VoiceCommand.AddComponent(
+                kind = "fixed_temperature",
+                id = Regex("""\b(tf\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT),
+                value = deg.coerceIn(-40.0, 200.0),
+                nodeA = node,
+                nodeB = "TAMB",
+            )
+        }
+
+        // Constant heat source ("Wärmequelle 5 Watt an HS", "Heat source 3 W")
+        if (lower.contains("wärmequelle") || lower.contains("waermequelle") || lower.contains("heat source")) {
+            val parsedW = SiFormat.parseAllValuesWithUnits(text).firstOrNull { it.second == "W" }?.first
+                ?: Regex("""(-?\d+(?:[.,]\d+)?)""").find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+                ?: 5.0
+            val node = Regex("""\b(?:an|auf|at)\s+(?:knoten\s+)?([a-z][a-z0-9_]*)""")
+                .find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT) ?: "HS"
+            return VoiceCommand.AddComponent(
+                kind = "heat_source",
+                id = Regex("""\b(qh\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT),
+                value = parsedW,
+                nodeA = node,
+                nodeB = "TAMB",
+            )
+        }
+
         if (lower.contains("umgebung") || lower.contains("ambient")) {
             val deg = Regex("""(-?\d+(?:[.,]\d+)?)""")
                 .find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
@@ -62,8 +121,31 @@ object RuleVoiceParser {
             return VoiceCommand.SwitchView("split")
         }
 
-        // 2. Circuit templates
+        // 2. Circuit templates (including buck_regulated & buck_thermal)
         parseTemplate(lower, text)?.let { return it }
+
+        // 2b. Closed-loop PI controller command ("Füge Regler 12 Volt ein", "Regle Ausgang auf 12V", "PI-Regler 15V auf Q1")
+        if (lower.contains("regler") || lower.contains("regle") || lower.contains("regelung") ||
+            lower.contains("controller") || lower.contains("sollwert") || lower.contains("pi-regler")
+        ) {
+            val vRef = SiFormat.parseAllValuesWithUnits(text).firstOrNull { it.second == "V" }?.first
+                ?: Regex("""(\d+(?:[.,]\d+)?)""").find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+                ?: 12.0
+            val gate = Regex("""\b([qs]\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+                ?: circuit.components.firstOrNull {
+                    it.kind is org.jouleon.android.bridge.ComponentKind.Mosfet ||
+                        it.kind is org.jouleon.android.bridge.ComponentKind.Switch
+                }?.id ?: "Q1"
+            val sense = if (lower.contains("eingang") || lower.contains(" in ")) "IN" else "OUT"
+            return VoiceCommand.AddComponent(
+                kind = "pi_controller",
+                id = Regex("""\b(ctrl\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT) ?: "CTRL1",
+                value = vRef.coerceAtLeast(0.1),
+                nodeA = sense,
+                nodeB = gate,
+                targetDevice = gate,
+            )
+        }
 
         // 3. Simulation triggers
         parseSimulation(lower, text)?.let { return it }
@@ -131,6 +213,16 @@ object RuleVoiceParser {
             }
             lower.contains("schwingkreis") || lower.contains("rlc") -> {
                 VoiceCommand.LoadTemplate("rlc_step", paramA = firstHz)
+            }
+            (lower.contains("buck") || lower.contains("tiefsetzsteller")) &&
+                (lower.contains("regl") || lower.contains("geregelt") || lower.contains("control")) -> {
+                val volts = values.filter { it.second == "V" }.map { it.first }
+                VoiceCommand.LoadTemplate(
+                    template = "buck_regulated",
+                    paramA = volts.getOrNull(0),
+                    paramB = volts.getOrNull(1),
+                    fSw = firstHz,
+                )
             }
             (lower.contains("buck") || lower.contains("tiefsetzsteller")) &&
                 (lower.contains("kühl") || lower.contains("therm") || lower.contains("heatsink")) -> {
@@ -224,7 +316,7 @@ object RuleVoiceParser {
             else -> 1.0
         }
         val id = if (isThermal) {
-            Regex("""\b(rth\d+|cth\d+|ta\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+            Regex("""\b(rth\d+|cth\d+|ta\d+|dh\d+|tf\d+|qh\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
         } else {
             findComponentId(lower)
         }
@@ -255,7 +347,7 @@ object RuleVoiceParser {
     }
 
     private fun findComponentId(lower: String): String? {
-        val m = Regex("""\b(rth\d+|cth\d+|ta\d+|[rclvidqsu]\d+)\b""").find(lower) ?: return null
+        val m = Regex("""\b(ctrl\d+|rth\d+|cth\d+|ta\d+|dh\d+|tf\d+|qh\d+|[rclvidqsu]\d+)\b""").find(lower) ?: return null
         return m.groupValues[1].uppercase(Locale.ROOT)
     }
 

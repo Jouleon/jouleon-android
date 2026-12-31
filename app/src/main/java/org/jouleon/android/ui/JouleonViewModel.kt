@@ -68,9 +68,22 @@ data class CockpitUiState(
     /** Solved junction temperature in °C per component id (from coupled thermal network in jouleon-core). */
     val deviceJunctionTempsC: Map<String, Double>
         get() = simulation?.transient?.semiconductorLosses?.devices
-            ?.mapNotNull { dev -> dev.tJC?.let { dev.id to it } }
+            ?.mapNotNull { dev -> dev.tJC.let { dev.id to it } }
             ?.toMap()
             .orEmpty()
+
+    /** Solved temperatures in °C for all thermal nodes (e.g. HS, CP, CASE, Q1, D1). */
+    val thermalNodeTempsC: Map<String, Double>
+        get() {
+            val map = mutableMapOf<String, Double>()
+            simulation?.transient?.semiconductorLosses?.thermalNodes?.forEach { n ->
+                map[n.name] = n.value
+            }
+            deviceJunctionTempsC.forEach { (id, temp) ->
+                map.putIfAbsent(id, temp)
+            }
+            return map
+        }
 }
 
 class JouleonViewModel : ViewModel() {
@@ -280,13 +293,18 @@ class JouleonViewModel : ViewModel() {
         _uiState.update { st ->
             val autoTraces = when {
                 response.transient != null -> {
-                    val available = (response.transient.nodeVoltages + response.transient.elementCurrents)
-                        .map { it.label }
-                        .toSet()
-                    val kept = st.enabledTraces.filter { it in available }.toSet()
-                    kept.ifEmpty {
-                        response.transient.nodeVoltages.take(2).map { it.label }.toSet()
+                    val tr = response.transient
+                    val allTr = tr.nodeVoltages + tr.elementCurrents + tr.controlSignals
+                    val available = allTr.map { it.label }.toSet()
+                    val kept = st.enabledTraces.filter { it in available }.toMutableSet()
+                    if (kept.isEmpty()) {
+                        kept.addAll(tr.nodeVoltages.take(2).map { it.label })
                     }
+                    if (tr.controlActive) {
+                        tr.nodeVoltages.find { it.target == "OUT" }?.let { kept.add(it.label) }
+                        tr.controlSignals.firstOrNull()?.let { kept.add(it.label) }
+                    }
+                    kept
                 }
                 response.ac != null -> {
                     val out = response.ac.nodeBode.find { it.target == "OUT" }?.label

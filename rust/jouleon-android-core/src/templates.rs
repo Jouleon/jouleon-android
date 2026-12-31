@@ -22,6 +22,9 @@ pub fn build_template(req: &TemplateRequest) -> TemplateResponse {
         "buck_thermal" | "kuehlkoerper" | "thermal_buck" => {
             build_buck_thermal(req.param_a, req.param_b, req.f_sw)
         }
+        "buck_regulated" | "buck_controller" | "geregelter_buck" | "buck_regler" => {
+            build_buck_regulated(req.param_a, req.param_b, req.f_sw)
+        }
         "rectifier" | "half_wave_rectifier" | "gleichrichter" => {
             build_half_wave_rectifier(req.param_a)
         }
@@ -412,6 +415,53 @@ fn build_buck_thermal(
             node_d: None,
         });
     }
+    base
+}
+
+/// Closed-loop PI-regulated buck converter solved via
+/// `jouleon_core::circuit::Circuit::switching_transient_controlled`.
+fn build_buck_regulated(
+    v_in_opt: Option<f64>,
+    v_out_opt: Option<f64>,
+    f_sw_opt: Option<f64>,
+) -> TemplateResponse {
+    let v_in = v_in_opt
+        .filter(|v| v.is_finite() && *v > 1.0)
+        .unwrap_or(24.0);
+    let v_ref = v_out_opt
+        .filter(|v| v.is_finite() && *v > 0.5 && *v < v_in * 0.9)
+        .unwrap_or((v_in * 0.5).min(12.0));
+    let f_sw = f_sw_opt
+        .filter(|v| v.is_finite() && *v >= 1_000.0)
+        .unwrap_or(50_000.0);
+
+    let mut base = build_buck_converter(Some(v_in), Some(v_ref), Some(f_sw));
+    if let Some(ref mut c) = base.circuit {
+        c.name = format!("Buck {v_in:.0}V -> {v_ref:.0}V (PI-Regler)");
+        // Start slightly away from nominal duty so closed-loop regulation is clearly visible.
+        if let Some(q1) = c.components.iter_mut().find(|x| x.id == "Q1") {
+            if let ComponentKind::Mosfet { ref mut duty, .. } = q1.kind {
+                *duty = 0.25;
+            }
+        }
+        c.components.push(ComponentSpec {
+            id: "CTRL1".into(),
+            kind: ComponentKind::PiController {
+                v_ref,
+                kp: 0.005,
+                ki: 60.0,
+                target_gate: "Q1".into(),
+                f_sample: Some(f_sw),
+                duty_min: 0.05,
+                duty_max: 0.95,
+            },
+            node_a: "OUT".into(),
+            node_b: "Q1".into(),
+            node_c: None,
+            node_d: None,
+        });
+    }
+    base.suggested_t_stop = Some((400.0 / f_sw).max(8e-3));
     base
 }
 

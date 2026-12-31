@@ -51,6 +51,10 @@ object SiFormat {
         is ComponentKind.ThermalResistor -> format(kind.rTh, "K/W", 1)
         is ComponentKind.ThermalCapacitor -> format(kind.cTh, "J/K", 2)
         is ComponentKind.ThermalAmbient -> formatTempC(kind.tAmbC)
+        is ComponentKind.DeviceHeat -> "P(${kind.device})"
+        is ComponentKind.FixedTemperature -> "Fix ${formatTempC(kind.tC)}"
+        is ComponentKind.HeatSource -> format(kind.pW, "W", 2)
+        is ComponentKind.PiController -> "PI ${format(kind.vRef, "V", 1)}"
     }
 
     private fun formatWaveform(w: SourceWaveform, unit: String): String = when (w) {
@@ -68,7 +72,7 @@ object SiFormat {
 
     /**
      * Parses all spoken/written German or English SI quantities in [text], including thermal
-     * units (`K/W`, `J/K`, `°C` / `Grad`).
+     * units (`K/W`, `J/K`, `°C` / `Grad`, `W`).
      */
     fun parseAllValuesWithUnits(text: String): List<Pair<Double, String>> {
         val cleaned = text.lowercase(Locale.ROOT)
@@ -79,6 +83,9 @@ object SiFormat {
             .replace("grad celsius", "°c")
             .replace("degrees celsius", "°c")
             .replace("grad", "°c")
+            .replace("milliwatt", "mw")
+            .replace("kilowatt", "kw")
+            .replace("watt", "w")
             .replace("mikro fahrrad", "µf")
             .replace("mikrofahrrad", "µf")
             .replace("mikro farad", "µf")
@@ -125,7 +132,7 @@ object SiFormat {
             .replace("henry", "h")
             .replace("ω", "ohm")
 
-        val regex = Regex("""(-?\d+(?:[.,]\d+)?)\s*(meg|g|m|k|µ|u|n|p)?\s*(k/w|j/k|°c|ohm|hz|f|h|v|a|s)(?![a-z])""")
+        val regex = Regex("""(-?\d+(?:[.,]\d+)?)\s*(meg|g|m|k|µ|u|n|p)?\s*(k/w|j/k|°c|ohm|hz|f|h|v|a|s|w)(?![a-z/])""")
         return regex.findAll(cleaned).mapNotNull { match ->
             val number = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@mapNotNull null
             val rawPrefix = match.groupValues[2]
@@ -155,6 +162,7 @@ object SiFormat {
                 "a" -> "A"
                 "hz" -> "Hz"
                 "s" -> "s"
+                "w" -> "W"
                 "k/w" -> "K/W"
                 "j/k" -> "J/K"
                 "°c" -> "°C"

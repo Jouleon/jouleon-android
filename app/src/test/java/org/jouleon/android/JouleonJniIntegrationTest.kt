@@ -120,7 +120,27 @@ class JouleonJniIntegrationTest {
         val d1 = losses.devices.first { it.id == "D1" }
         assertNotNull("Q1 must report solved T_j", q1.tJC)
         assertNotNull("D1 must report solved T_j", d1.tJC)
-        assertTrue("Q1 T_j (${q1.tJC}) must exceed ambient 40 C", q1.tJC!! > 40.0)
-        assertTrue("D1 T_j (${d1.tJC}) must exceed ambient 40 C", d1.tJC!! > 40.0)
+        assertTrue("Q1 T_j (${q1.tJC}) must exceed ambient 40 C", q1.tJC > 40.0)
+        assertTrue("D1 T_j (${d1.tJC}) must exceed ambient 40 C", d1.tJC > 40.0)
+        assertTrue("HS node temperature must be reported", losses.thermalNodes.any { it.name == "HS" && it.value > 40.0 })
+    }
+
+    @Test
+    fun buckRegulatedPiControllerRoundTripOverJni() {
+        val tpl = JouleonNative.buildTemplate(
+            TemplateRequest("buck_regulated", paramA = 24.0, paramB = 12.0, fSw = 50_000.0),
+        )
+        assertTrue("buck_regulated template failed: ${tpl.error}", tpl.ok)
+        val circuit = requireNotNull(tpl.circuit)
+
+        val sim = JouleonNative.simulate(
+            SimulationRequest(circuit, AnalysisKind.Transient(tStop = 8e-3)),
+        )
+        assertTrue("buck_regulated sim failed: ${sim.error}", sim.ok)
+        val tr = requireNotNull(sim.transient)
+        assertTrue("closed-loop controller must be active", tr.controlActive)
+        assertTrue("controller must emit D(Q1) trace", tr.controlSignals.any { it.label == "D(Q1)" })
+        val vOut = tr.nodeVoltages.first { it.target == "OUT" }.values.last()
+        assertEquals(12.0, vOut, 0.8)
     }
 }

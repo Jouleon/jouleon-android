@@ -85,10 +85,10 @@ fun MainScreen(
                 ) {
                     JouleonLogoMark(modifier = Modifier.size(26.dp))
                     Text(
-                        text = if (uiState.isSimulating) "SOLVING…" else "JOULEON S",
+                        text = if (uiState.isSimulating) "SOLVING…" else "Jouleon Simple Schematic",
                         color = CyberPalette.TextPrimary,
                         style = MaterialTheme.typography.titleMedium,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
@@ -145,7 +145,7 @@ fun MainScreen(
                         probedTarget = uiState.probedTarget,
                         nodeTelemetryVolts = uiState.nodeTelemetryVolts,
                         deviceLossWatts = uiState.deviceLossWatts,
-                        deviceJunctionTempsC = uiState.deviceJunctionTempsC,
+                        deviceJunctionTempsC = uiState.thermalNodeTempsC,
                         onProbeSelected = onProbeSelected,
                         modifier = Modifier
                             .fillMaxHeight()
@@ -180,7 +180,7 @@ fun MainScreen(
                             probedTarget = uiState.probedTarget,
                             nodeTelemetryVolts = uiState.nodeTelemetryVolts,
                             deviceLossWatts = uiState.deviceLossWatts,
-                            deviceJunctionTempsC = uiState.deviceJunctionTempsC,
+                            deviceJunctionTempsC = uiState.thermalNodeTempsC,
                             onProbeSelected = onProbeSelected,
                             modifier = Modifier
                                 .fillMaxWidth()
