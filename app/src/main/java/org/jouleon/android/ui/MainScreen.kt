@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,13 +44,16 @@ import org.jouleon.android.voice.SpeechUiState
  * Slim Jouleon Simple Schematic Android cockpit screen:
  * - Official Jouleon-S logo + Jouleon slate-navy / amber-gold / ivory palette
  * - Portrait SPLIT: Schematic (top) + Signal Plotter / Losses (bottom)
- * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact voice bar
- * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Voice + Gemini Nano
+ * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact command bar
+ * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Text + Voice + Gemini Nano
  */
 @Composable
 fun MainScreen(
     uiState: CockpitUiState,
     speechState: SpeechUiState,
+    onCommandInputChange: (String) -> Unit,
+    onSubmitCommand: () -> Unit,
+    onEditLastTranscript: () -> Unit,
     onVoiceOrbClick: () -> Unit,
     onPhotoImportClick: () -> Unit,
     onUndoClick: () -> Unit,
@@ -77,7 +81,8 @@ fun MainScreen(
             .fillMaxSize()
             .background(CyberPalette.VoidBg)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         val isLandscape = maxWidth > maxHeight
 
@@ -246,7 +251,7 @@ fun MainScreen(
                 }
             }
 
-            // Voice-first bottom HUD (compact single row in landscape)
+            // Hybrid Voice + Text bottom HUD (compact single row in landscape)
             VoiceHudOverlay(
                 isListening = speechState.isListening,
                 isProcessing = uiState.isProcessingVoice,
@@ -254,7 +259,13 @@ fun MainScreen(
                 transcript = speechState.partialTranscript,
                 feedbackMessage = speechState.errorMessage ?: uiState.feedbackMessage,
                 nanoStatus = uiState.nanoStatus,
+                commandInput = uiState.commandInput,
+                lastTranscript = uiState.lastTranscript,
+                probedTarget = uiState.probedTarget,
                 compact = isLandscape,
+                onCommandInputChange = onCommandInputChange,
+                onSubmitCommand = onSubmitCommand,
+                onEditLastTranscript = onEditLastTranscript,
                 onVoiceOrbClick = onVoiceOrbClick,
                 onPhotoImportClick = onPhotoImportClick,
                 onUndoClick = onUndoClick,
