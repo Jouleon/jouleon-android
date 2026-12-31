@@ -256,6 +256,7 @@ fun VoiceHudOverlay(
         ) {
             listOf(
                 "Tiefpass 1 kHz",
+                "Thermisches Netz",
                 "Buck mit Regler",
                 "Buck mit Kühlkörper",
                 "Zeige Verluste",

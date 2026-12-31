@@ -223,11 +223,11 @@ fun CommandPopoverDialog(
             ) {
                 listOf(
                     "Setze R1 auf 4,7 kΩ",
+                    "Thermisches Netz",
                     "Tiefpass 1 kHz",
                     "Buck mit Regler",
                     "Neues Schema",
                     "Bode-Diagramm",
-                    "Zeige Verluste",
                 ).forEach { chip ->
                     Text(
                         text = chip,

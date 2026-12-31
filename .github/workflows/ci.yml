@@ -80,4 +80,4 @@ jobs:
           gh release create "$TAG" "$APK_NAME" \
             --prerelease \
             --title "$TITLE" \
-            --notes "Voice-first Android circuit, closed-loop PI controller & electro-thermal simulator powered by jouleon-core v5.0.1 and on-device Gemini Nano (API 26+ / arm64-v8a & x86_64)."
+            --notes "Touch-, voice- & text-driven Android circuit, closed-loop PI controller & electro-thermal simulator powered by jouleon-core v5.1.0 and on-device Gemini Nano (API 26+ / arm64-v8a & x86_64)."

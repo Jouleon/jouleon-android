@@ -367,16 +367,19 @@ pub struct DcOutput {
     pub node_voltages: Vec<NamedScalar>,
     /// Branch currents in A keyed by element id.
     pub branch_currents: Vec<NamedScalar>,
+    /// Steady-state thermal node temperatures in °C (for standalone or coupled thermal networks).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thermal_nodes: Vec<NamedScalar>,
 }
 
-/// Named scalar measurement (e.g. DC voltage in V or current in A).
+/// Named scalar measurement (e.g. DC voltage in V, current in A, or temperature in °C).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NamedScalar {
     /// Node or element name.
     pub name: String,
     /// Value in SI units (`unit`).
     pub value: f64,
-    /// SI unit string (`"V"` or `"A"`).
+    /// SI unit string (`"V"`, `"A"`, or `"°C"`).
     pub unit: String,
 }
 
@@ -393,6 +396,12 @@ pub struct TransientOutput {
     /// True when closed-loop control (`switching_transient_controlled`) was active.
     #[serde(default)]
     pub control_active: bool,
+    /// Thermal node temperature traces over time in °C (computed by `jouleon_core::circuit::thermal_transient::heating_curve`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thermal_traces: Vec<SignalSeries>,
+    /// Final or steady-state thermal node temperatures in °C.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thermal_nodes: Vec<NamedScalar>,
     /// Duration of the simulation in s.
     pub t_stop: f64,
     /// Semiconductor loss breakdown computed by `jouleon_core::circuit::losses::circuit_losses`

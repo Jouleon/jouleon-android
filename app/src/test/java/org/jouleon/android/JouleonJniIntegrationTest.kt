@@ -143,4 +143,26 @@ class JouleonJniIntegrationTest {
         val vOut = tr.nodeVoltages.first { it.target == "OUT" }.values.last()
         assertEquals(12.0, vOut, 0.8)
     }
+
+    @Test
+    fun thermalRcStandaloneHeatingCurveOverJni() {
+        val tpl = JouleonNative.buildTemplate(
+            TemplateRequest("thermal_rc", paramA = 10.0, paramB = 5.0),
+        )
+        assertTrue("thermal_rc template failed: ${tpl.error}", tpl.ok)
+        val circuit = requireNotNull(tpl.circuit)
+
+        val report = JouleonNative.validate(circuit)
+        assertTrue("standalone thermal network must validate without electrical GND: ${report.errors}", report.valid)
+
+        val sim = JouleonNative.simulate(
+            SimulationRequest(circuit, AnalysisKind.Transient(tStop = 20.0)),
+        )
+        assertTrue("standalone thermal transient failed: ${sim.error}", sim.ok)
+        val tr = requireNotNull(sim.transient)
+        val trace = tr.thermalTraces.first { it.label == "T(HS)" }
+        assertEquals("°C", trace.unit)
+        val expected1Tau = 25.0 + 50.0 * (1.0 - kotlin.math.exp(-1.0))
+        assertEquals(expected1Tau, trace.values.last(), 0.1)
+    }
 }

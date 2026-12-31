@@ -259,6 +259,13 @@ object RuleVoiceParser {
                     .find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                 VoiceCommand.LoadTemplate("inverting_opamp", paramA = gain)
             }
+            lower.contains("thermisches netz") || lower.contains("thermal rc") ||
+                lower.contains("aufheizkurve") || lower.contains("kühlkörper test") ||
+                lower.contains("thermal network") -> {
+                val pW = values.firstOrNull { it.second == "W" }?.first
+                val rTh = values.firstOrNull { it.second == "K/W" }?.first
+                VoiceCommand.LoadTemplate("thermal_rc", paramA = pW, paramB = rTh)
+            }
             else -> null
         }
     }

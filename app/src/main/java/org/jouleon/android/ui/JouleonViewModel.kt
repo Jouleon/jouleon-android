@@ -98,6 +98,12 @@ data class CockpitUiState(
     val thermalNodeTempsC: Map<String, Double>
         get() {
             val map = mutableMapOf<String, Double>()
+            simulation?.dc?.thermalNodes?.forEach { n ->
+                map[n.name] = n.value
+            }
+            simulation?.transient?.thermalNodes?.forEach { n ->
+                map[n.name] = n.value
+            }
             simulation?.transient?.semiconductorLosses?.thermalNodes?.forEach { n ->
                 map[n.name] = n.value
             }
@@ -254,11 +260,14 @@ class JouleonViewModel : ViewModel() {
         _uiState.update { st ->
             val vLabel = "V($target)"
             val iLabel = "I($target)"
+            val tLabel = "T($target)"
             val nextTraces = when {
                 st.simulation?.transient?.nodeVoltages?.any { it.target == target } == true ->
                     st.enabledTraces + vLabel
                 st.simulation?.transient?.elementCurrents?.any { it.target == target } == true ->
                     st.enabledTraces + iLabel
+                st.simulation?.transient?.thermalTraces?.any { it.target == target } == true ->
+                    st.enabledTraces + tLabel
                 else -> st.enabledTraces
             }
             st.copy(
@@ -487,7 +496,14 @@ class JouleonViewModel : ViewModel() {
         if (!JouleonNative.isLoaded || circuit.components.isEmpty()) return
         val report = withContext(Dispatchers.Default) { JouleonNative.validate(circuit) }
         if (report.valid) {
-            runSimulation(circuit, analysis)
+            val isPureThermal = circuit.components.any { it.kind.isThermal() } &&
+                circuit.components.none { !it.kind.isNonElectrical() }
+            val effectiveAnalysis = if (isPureThermal && analysis is AnalysisKind.Transient && analysis.tStop < 0.05) {
+                AnalysisKind.Transient(tStop = 0.0)
+            } else {
+                analysis
+            }
+            runSimulation(circuit, effectiveAnalysis)
         } else {
             val hint = report.errors.firstOrNull() ?: "Noch unvollständig (Quelle + GND nötig)"
             _uiState.update {

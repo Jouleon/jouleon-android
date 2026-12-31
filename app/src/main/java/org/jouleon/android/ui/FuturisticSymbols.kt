@@ -573,7 +573,9 @@ object FuturisticSymbols {
     }
 
     /**
-     * Rounded futuristic thermal capacitance (heat storage block) with breathing core.
+     * Rounded futuristic 2-pin thermal capacitance (`t` -> `ref`):
+     * rounded capacitor plate on the thermal-node side (`pinA`) facing a glowing thermal
+     * mass storage block on the reference side (`pinB`, ambient or fixed temperature).
      */
     private fun DrawScope.drawRoundedThermalCapacitor(
         center: Offset,
@@ -582,37 +584,51 @@ object FuturisticSymbols {
         accent: Color,
         pulsePhase: Float,
     ) {
-        val boxW = bodyHalf * 1.56f
-        val boxH = h * 1.95f
-        val tl = Offset(center.x - boxW * 0.5f, center.y - boxH * 0.5f)
-        val r = CornerRadius(boxH * 0.42f, boxH * 0.42f)
+        val plateX = center.x - bodyHalf * 0.34f
+        val plateHalfH = h * 0.96f
+        val blockLeft = center.x - bodyHalf * 0.04f
+        val blockW = bodyHalf * 0.80f
+        val blockH = h * 1.82f
+        val blockTl = Offset(blockLeft, center.y - blockH * 0.5f)
+        val blockR = CornerRadius(blockH * 0.34f, blockH * 0.34f)
 
-        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(tl.x, center.y), accent, 2.2f)
-        drawGlowingLine(Offset(tl.x + boxW, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.2f)
+        // Leads from both pins (`t` left, `ref` right)
+        drawGlowingLine(Offset(center.x - bodyHalf, center.y), Offset(plateX, center.y), accent, 2.2f)
+        drawGlowingLine(Offset(blockLeft + blockW, center.y), Offset(center.x + bodyHalf, center.y), accent, 2.2f)
 
+        // Rounded capacitor plate (`t` side)
+        drawGlowingLine(
+            Offset(plateX, center.y - plateHalfH),
+            Offset(plateX, center.y + plateHalfH),
+            accent,
+            3.2f,
+        )
+
+        // Rounded thermal storage mass block (`ref` side) with breathing core
         drawRoundRect(
             brush = Brush.radialGradient(
-                colors = listOf(accent.copy(alpha = 0.36f * pulsePhase), CyberPalette.PanelSurface.copy(alpha = 0.94f)),
-                center = center,
-                radius = boxW * 0.65f,
+                colors = listOf(accent.copy(alpha = 0.40f * pulsePhase), CyberPalette.PanelSurface.copy(alpha = 0.94f)),
+                center = Offset(blockLeft + blockW * 0.5f, center.y),
+                radius = blockW * 0.85f,
             ),
-            topLeft = tl,
-            size = Size(boxW, boxH),
-            cornerRadius = r,
+            topLeft = blockTl,
+            size = Size(blockW, blockH),
+            cornerRadius = blockR,
         )
-        drawRoundRect(accent.copy(alpha = 0.30f), tl, Size(boxW, boxH), r, style = Stroke(width = 6f))
-        drawRoundRect(accent, tl, Size(boxW, boxH), r, style = Stroke(width = 2.4f))
+        drawRoundRect(accent.copy(alpha = 0.30f), blockTl, Size(blockW, blockH), blockR, style = Stroke(width = 5.5f))
+        drawRoundRect(accent, blockTl, Size(blockW, blockH), blockR, style = Stroke(width = 2.4f))
 
-        // Inner concentric thermal storage ring
-        val innerW = boxW * 0.52f
-        val innerH = boxH * 0.50f
-        drawRoundRect(
-            color = accent.copy(alpha = 0.72f),
-            topLeft = Offset(center.x - innerW * 0.5f, center.y - innerH * 0.5f),
-            size = Size(innerW, innerH),
-            cornerRadius = CornerRadius(innerH * 0.5f, innerH * 0.5f),
-            style = Stroke(width = 1.8f),
+        // Inner thermal-energy bar inside the mass block
+        val innerH = blockH * 0.44f
+        val innerX = blockLeft + blockW * 0.5f
+        drawLine(
+            color = accent.copy(alpha = 0.85f),
+            start = Offset(innerX, center.y - innerH * 0.5f),
+            end = Offset(innerX, center.y + innerH * 0.5f),
+            strokeWidth = 2.4f,
+            cap = StrokeCap.Round,
         )
+
         drawTerminalPad(Offset(center.x - bodyHalf, center.y), accent)
         drawTerminalPad(Offset(center.x + bodyHalf, center.y), accent)
     }
@@ -719,7 +735,8 @@ object FuturisticSymbols {
     }
 
     /**
-     * Rounded constant heat source symbol ("Wärmequelle", W) with radiant thermal core.
+     * Rounded 2-pin constant heat source symbol ("Wärmequelle", W):
+     * heat flows from `ref` (`pinB`, right) through the glowing core into `t` (`pinA`, left).
      */
     private fun DrawScope.drawRoundedHeatSource(
         center: Offset,
@@ -748,16 +765,33 @@ object FuturisticSymbols {
         )
         drawRoundRect(accent, tl, sz, corner, style = Stroke(width = 2.5f))
 
-        // 3 rounded heat-flux waves inside
-        for (k in -1..1) {
-            val y = center.y + k * r * 0.34f
+        // 2 rounded heat-flux waves + directional arrow pointing toward pinA (`t`)
+        for (k in listOf(-1, 1)) {
+            val y = center.y + k * r * 0.36f
             val wave = Path().apply {
-                moveTo(center.x - r * 0.42f, y)
-                quadraticTo(center.x - r * 0.14f, y - r * 0.18f, center.x, y)
-                quadraticTo(center.x + r * 0.14f, y + r * 0.18f, center.x + r * 0.42f, y)
+                moveTo(center.x - r * 0.36f, y)
+                quadraticTo(center.x - r * 0.12f, y - r * 0.16f, center.x, y)
+                quadraticTo(center.x + r * 0.12f, y + r * 0.16f, center.x + r * 0.36f, y)
             }
-            drawPath(wave, accent, style = Stroke(width = 2.0f, cap = StrokeCap.Round))
+            drawPath(wave, accent.copy(alpha = 0.85f), style = Stroke(width = 1.8f, cap = StrokeCap.Round))
         }
+        val arrowLen = r * 0.56f
+        drawLine(
+            accent,
+            Offset(center.x + arrowLen, center.y),
+            Offset(center.x - arrowLen, center.y),
+            strokeWidth = 2.2f,
+            cap = StrokeCap.Round,
+        )
+        val head = Path().apply {
+            moveTo(center.x - arrowLen + r * 0.28f, center.y - r * 0.22f)
+            lineTo(center.x - arrowLen, center.y)
+            lineTo(center.x - arrowLen + r * 0.28f, center.y + r * 0.22f)
+        }
+        drawPath(head, accent, style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        drawTerminalPad(Offset(center.x - bodyHalf, center.y), accent)
+        drawTerminalPad(Offset(center.x + bodyHalf, center.y), accent)
     }
 
     /**

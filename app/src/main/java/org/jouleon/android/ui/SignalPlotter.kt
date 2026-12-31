@@ -100,14 +100,17 @@ fun SignalPlotter(
                 Text(
                     text = when {
                         showLossesPanel && losses != null -> "VERLUSTE & THERMIK"
+                        simulation?.transient?.thermalTraces?.isNotEmpty() == true &&
+                            simulation.transient.nodeVoltages.isEmpty() -> "PLOT // THERMIK-TRANSIENTE"
                         simulation?.transient?.controlActive == true -> "PLOT // PI-REGLER AKTIV"
                         isPlotFullscreen -> "PLOT // FULLSCREEN"
                         else -> "PLOT // SIGNAL"
                     },
-                    color = if (simulation?.transient?.controlActive == true && !showLossesPanel) {
-                        CyberPalette.MatrixEmerald
-                    } else {
-                        CyberPalette.NeonCyan
+                    color = when {
+                        simulation?.transient?.thermalTraces?.isNotEmpty() == true &&
+                            simulation.transient.nodeVoltages.isEmpty() -> CyberPalette.PlasmaAmber
+                        simulation?.transient?.controlActive == true && !showLossesPanel -> CyberPalette.MatrixEmerald
+                        else -> CyberPalette.NeonCyan
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 10.sp,
@@ -487,10 +490,16 @@ private fun ColumnScope.TransientOscilloscope(
     onToggleTrace: (String) -> Unit,
     diagnosticsTag: String,
 ) {
-    val allSeries = remember(output) { output.nodeVoltages + output.elementCurrents + output.controlSignals }
+    val allSeries = remember(output) {
+        output.nodeVoltages + output.elementCurrents + output.controlSignals + output.thermalTraces
+    }
     val activeSeries = remember(allSeries, enabledTraces) {
         val selected = allSeries.filter { it.label in enabledTraces || it.target in enabledTraces }
-        selected.ifEmpty { output.nodeVoltages.take(2).ifEmpty { allSeries.take(2) } }
+        selected.ifEmpty {
+            output.nodeVoltages.take(2)
+                .ifEmpty { output.thermalTraces.take(3) }
+                .ifEmpty { allSeries.take(2) }
+        }
     }
 
     var cursorFrac by remember(output) { mutableStateOf<Float?>(null) }
@@ -853,6 +862,9 @@ private fun DcTelemetryBoard(output: DcOutput) {
             }
             output.branchCurrents.forEach { b ->
                 DcMetricCard(title = "I(${b.name})", value = SiFormat.format(b.value, b.unit, 3), accent = CyberPalette.PlasmaAmber)
+            }
+            output.thermalNodes.forEach { t ->
+                DcMetricCard(title = "T(${t.name})", value = SiFormat.formatTempC(t.value), accent = CyberPalette.NeonMagenta)
             }
         }
     }
