@@ -167,4 +167,12 @@ class RuleVoiceParserTest {
         assertEquals(15.0, ctrlAdd.value, 1e-6)
         assertEquals("Q1", ctrlAdd.targetDevice)
     }
+
+    @Test
+    fun parsesNewEmptySchematicPhrases() {
+        assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("Neues Schema", empty))
+        assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("Leeres Schema starten", empty))
+        assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("Neue Schaltung", empty))
+        assertEquals(VoiceCommand.Clear, RuleVoiceParser.parse("New empty schematic", empty))
+    }
 }

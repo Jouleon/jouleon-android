@@ -59,15 +59,22 @@ object SchematicLayout {
     private const val THERMAL_ROW_STEP_Y = 98f
     private const val THERMAL_COL_STEP = 154f
 
-    fun layout(circuit: CircuitSpec): SchematicScene {
+    fun layout(
+        circuit: CircuitSpec,
+        customPlacements: Map<String, CustomPinPlacement> = emptyMap(),
+        customWires: List<CustomWire> = emptyList(),
+    ): SchematicScene {
+        if (customPlacements.isNotEmpty() || customWires.isNotEmpty()) {
+            return layoutCustomSheet(circuit, customPlacements, customWires)
+        }
         if (circuit.components.isEmpty()) {
             return SchematicScene(
                 components = emptyList(),
                 wires = emptyList(),
                 junctions = emptyList(),
                 badges = emptyList(),
-                width = 520f,
-                height = 380f,
+                width = TouchSchematicEngine.SHEET_MIN_W,
+                height = TouchSchematicEngine.SHEET_MIN_H,
             )
         }
 
@@ -345,6 +352,98 @@ object SchematicLayout {
             if (visited.add(net)) ordered += net
         }
         return ordered
+    }
+
+    private fun layoutCustomSheet(
+        circuit: CircuitSpec,
+        customPlacements: Map<String, CustomPinPlacement>,
+        customWires: List<CustomWire>,
+    ): SchematicScene {
+        val placed = mutableListOf<PlacedComponent>()
+        val netPins = mutableMapOf<String, MutableList<GridPoint>>()
+        val pinCounts = mutableMapOf<String, Int>()
+
+        var fallbackIdx = 0
+        for (comp in circuit.components) {
+            val pos = customPlacements[comp.id] ?: run {
+                val col = fallbackIdx % 3
+                val row = fallbackIdx / 3
+                fallbackIdx++
+                val x0 = 80f + col * 160f
+                val y = 120f + row * 100f
+                CustomPinPlacement(GridPoint(x0, y), GridPoint(x0 + 120f, y))
+            }
+            val dx = kotlin.math.abs(pos.pinB.x - pos.pinA.x)
+            val dy = kotlin.math.abs(pos.pinB.y - pos.pinA.y)
+            val orientation = if (dx >= dy) Orientation.HORIZONTAL else Orientation.VERTICAL
+            placed += PlacedComponent(
+                spec = comp,
+                pinA = pos.pinA,
+                pinB = pos.pinB,
+                center = GridPoint((pos.pinA.x + pos.pinB.x) * 0.5f, (pos.pinA.y + pos.pinB.y) * 0.5f),
+                orientation = orientation,
+            )
+            val prefix = when {
+                comp.kind.isControl() -> "CTRL:"
+                comp.kind.isThermal() -> "TH:"
+                else -> ""
+            }
+            val netA = normalizeNet(comp.nodeA)
+            val netB = normalizeNet(comp.nodeB)
+            val keyA = if (netA == "GND") "GND" else "$prefix$netA"
+            val keyB = if (netB == "GND") "GND" else "$prefix$netB"
+            netPins.getOrPut(keyA) { mutableListOf() }.add(pos.pinA)
+            netPins.getOrPut(keyB) { mutableListOf() }.add(pos.pinB)
+            val pka = "${pos.pinA.x.toInt()}_${pos.pinA.y.toInt()}"
+            val pkb = "${pos.pinB.x.toInt()}_${pos.pinB.y.toInt()}"
+            pinCounts[pka] = (pinCounts[pka] ?: 0) + 1
+            pinCounts[pkb] = (pinCounts[pkb] ?: 0) + 1
+        }
+
+        val wires = customWires.map { WireSegment(it.net, it.start, it.end) }.toMutableList()
+        val badges = mutableListOf<NetBadge>()
+        val junctions = mutableListOf<GridPoint>()
+
+        // Add junction vias wherever >=3 pins or wire ends meet at the exact same grid point.
+        for (w in customWires) {
+            val ks = "${w.start.x.toInt()}_${w.start.y.toInt()}"
+            val ke = "${w.end.x.toInt()}_${w.end.y.toInt()}"
+            pinCounts[ks] = (pinCounts[ks] ?: 0) + 1
+            pinCounts[ke] = (pinCounts[ke] ?: 0) + 1
+        }
+        val addedJunc = mutableSetOf<String>()
+        for (p in placed.flatMap { listOf(it.pinA, it.pinB) }) {
+            val k = "${p.x.toInt()}_${p.y.toInt()}"
+            if ((pinCounts[k] ?: 0) >= 3 && addedJunc.add(k)) {
+                junctions += p
+            }
+        }
+
+        for ((net, pts) in netPins) {
+            if (pts.isEmpty()) continue
+            val distinct = pts.distinctBy { "${it.x.toInt()}_${it.y.toInt()}" }
+            if (net == "GND") {
+                distinct.forEach { pt ->
+                    badges += NetBadge("GND", pt, isGround = true)
+                }
+            } else {
+                badges += NetBadge(net, distinct.first(), isGround = false)
+            }
+        }
+
+        val maxPinX = (placed.flatMap { listOf(it.pinA.x, it.pinB.x) } +
+            wires.flatMap { listOf(it.start.x, it.end.x) }).maxOrNull() ?: 0f
+        val maxPinY = (placed.flatMap { listOf(it.pinA.y, it.pinB.y) } +
+            wires.flatMap { listOf(it.start.y, it.end.y) }).maxOrNull() ?: 0f
+
+        return SchematicScene(
+            components = placed,
+            wires = wires,
+            junctions = junctions,
+            badges = badges,
+            width = max(TouchSchematicEngine.SHEET_MIN_W, maxPinX + 120f),
+            height = max(TouchSchematicEngine.SHEET_MIN_H, maxPinY + 100f),
+        )
     }
 
     private fun normalizeNet(raw: String): String {

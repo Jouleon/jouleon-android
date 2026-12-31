@@ -10,11 +10,28 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -38,15 +56,21 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jouleon.android.bridge.CircuitSpec
 import org.jouleon.android.bridge.ComponentKind
 import org.jouleon.android.bridge.SiFormat
+import org.jouleon.android.bridge.SourceWaveform
+import org.jouleon.android.layout.CustomPinPlacement
+import org.jouleon.android.layout.CustomWire
+import org.jouleon.android.layout.DrawTool
 import org.jouleon.android.layout.GridPoint
 import org.jouleon.android.layout.Orientation
 import org.jouleon.android.layout.PlacedComponent
 import org.jouleon.android.layout.SchematicLayout
+import org.jouleon.android.layout.TouchSchematicEngine
 import org.jouleon.android.layout.WireSegment
 import org.jouleon.android.ui.FuturisticSymbols.drawComponentSymbol
 import org.jouleon.android.ui.FuturisticSymbols.drawRoundedGround
@@ -55,11 +79,13 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * Futuristic holographic schematic viewer.
+ * Interactive holographic schematic viewer & finger-touch CAD editor.
  *
- * Features rounded-corner neon vector symbols ([FuturisticSymbols]), smooth filleted wire bends,
- * animated photon flow along live nets, glassmorphic rounded voltage telemetry pills, pinch/pan
- * navigation, and tap-to-probe selection.
+ * - **View mode**: pinch/pan navigation, live photon flow, telemetry voltage/temperature badges,
+ *   and tap-to-probe selection.
+ * - **Draw mode (`ZEICHNEN`)**: 1-finger drag or tap to place any electrical/thermal/control
+ *   component on a crisp magnetic snap grid, drag `DRAHT` to connect/merge nets, tap `GND` to
+ *   ground pins, or tap components with `WERT` to edit values & nets.
  */
 @Composable
 fun SchematicCanvas(
@@ -68,14 +94,29 @@ fun SchematicCanvas(
     nodeTelemetryVolts: Map<String, Double>,
     deviceLossWatts: Map<String, Double> = emptyMap(),
     deviceJunctionTempsC: Map<String, Double> = emptyMap(),
+    isDrawMode: Boolean = false,
+    selectedTool: DrawTool = DrawTool.RESISTOR,
+    customPlacements: Map<String, CustomPinPlacement> = emptyMap(),
+    customWires: List<CustomWire> = emptyList(),
     onProbeSelected: (String) -> Unit,
+    onToggleDrawMode: () -> Unit = {},
+    onNewEmptySchematic: () -> Unit = {},
+    onSelectDrawTool: (DrawTool) -> Unit = {},
+    onDrawGestureFinished: (GridPoint, GridPoint) -> Unit = { _, _ -> },
+    onDrawTap: (GridPoint, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    val scene = remember(circuit) { SchematicLayout.layout(circuit) }
+    val scene = remember(circuit, customPlacements, customWires) {
+        SchematicLayout.layout(circuit, customPlacements, customWires)
+    }
 
-    var userScale by remember(circuit.name) { mutableFloatStateOf(1f) }
-    var userPan by remember(circuit.name) { mutableStateOf(Offset.Zero) }
+    var userScale by remember(circuit.name, isDrawMode) { mutableFloatStateOf(1f) }
+    var userPan by remember(circuit.name, isDrawMode) { mutableStateOf(Offset.Zero) }
     var canvasSize by remember { mutableStateOf(Size.Zero) }
+
+    // Live finger drag preview points in scene coordinates while drawing.
+    var dragStartScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
+    var dragCurrentScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "photonFlow")
     val flowPhase by infiniteTransition.animateFloat(
@@ -122,6 +163,8 @@ fun SchematicCanvas(
         }
     }
 
+    val topReserve = if (isDrawMode) 68f else 28f
+
     Box(
         modifier = modifier
             .background(
@@ -133,16 +176,62 @@ fun SchematicCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(scene) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        userScale = (userScale * zoom).coerceIn(0.6f, 3.0f)
-                        userPan += pan
+                .pointerInput(scene, isDrawMode, selectedTool, userScale, userPan, canvasSize) {
+                    if (!isDrawMode) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            userScale = (userScale * zoom).coerceIn(0.6f, 3.0f)
+                            userPan += pan
+                        }
+                    } else if (selectedTool == DrawTool.WIRE || selectedTool.isComponent) {
+                        detectDragGestures(
+                            onDragStart = { startOffset ->
+                                if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@detectDragGestures
+                                val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+                                val scenePt = fit.toScene(startOffset)
+                                dragStartScene = scenePt
+                                dragCurrentScene = scenePt
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@detectDragGestures
+                                val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+                                dragCurrentScene = fit.toScene(change.position)
+                            },
+                            onDragCancel = {
+                                dragStartScene = null
+                                dragCurrentScene = null
+                            },
+                            onDragEnd = {
+                                val s = dragStartScene
+                                val e = dragCurrentScene
+                                dragStartScene = null
+                                dragCurrentScene = null
+                                if (s != null && e != null) {
+                                    onDrawGestureFinished(s, e)
+                                }
+                            },
+                        )
                     }
                 }
-                .pointerInput(scene, userScale, userPan, canvasSize) {
+                .pointerInput(scene, isDrawMode, selectedTool, userScale, userPan, canvasSize) {
                     detectTapGestures { tap ->
                         if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@detectTapGestures
-                        val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan)
+                        val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+
+                        val hitComp = scene.components.minByOrNull { comp ->
+                            val cPt = fit.toScreen(comp.center)
+                            hypot(cPt.x - tap.x, cPt.y - tap.y)
+                        }?.takeIf { comp ->
+                            val cPt = fit.toScreen(comp.center)
+                            hypot(cPt.x - tap.x, cPt.y - tap.y) < 68f
+                        }
+
+                        if (isDrawMode) {
+                            val scenePt = fit.toScene(tap)
+                            onDrawTap(scenePt, hitComp?.spec?.id)
+                            return@detectTapGestures
+                        }
+
                         val hitNet = scene.badges
                             .filterNot { it.isGround }
                             .minByOrNull { badge ->
@@ -155,161 +244,387 @@ fun SchematicCanvas(
                                 fit.toScreen(hitNet.position).y - tap.y,
                             )
                             if (d < 56f) {
-                                onProbeSelected(hitNet.net)
+                                onProbeSelected(hitNet.net.removePrefix("TH:").removePrefix("CTRL:"))
                                 return@detectTapGestures
                             }
                         }
-                        val hitComp = scene.components.minByOrNull { comp ->
-                            val cPt = fit.toScreen(comp.center)
-                            hypot(cPt.x - tap.x, cPt.y - tap.y)
-                        }
                         if (hitComp != null) {
-                            val d = hypot(
-                                fit.toScreen(hitComp.center).x - tap.x,
-                                fit.toScreen(hitComp.center).y - tap.y,
-                            )
-                            if (d < 70f) {
-                                onProbeSelected(hitComp.spec.id)
-                            }
+                            onProbeSelected(hitComp.spec.id)
                         }
                     }
                 },
         ) {
             canvasSize = size
-            drawTelemetryGrid()
+            drawTelemetryGrid(isDrawMode = isDrawMode)
 
-            if (scene.components.isEmpty()) return@Canvas
+            val fit = computeFitTransform(size, scene.width, scene.height, userScale, userPan, topReserve)
 
-            val fit = computeFitTransform(size, scene.width, scene.height, userScale, userPan)
-
-            // 1. Draw glowing rounded-corner wire paths + animated photon particles
-            drawRoundedNetWires(
-                wires = scene.wires,
-                fit = fit,
-                probedTarget = probedTarget,
-                flowPhase = flowPhase,
-            )
-
-            // 2. Futuristic concentric junction vias
-            for (j in scene.junctions) {
-                val pt = fit.toScreen(j)
-                drawCircle(CyberPalette.NeonCyan.copy(alpha = 0.28f), radius = 9f, center = pt)
-                drawCircle(CyberPalette.VoidBg, radius = 5.2f, center = pt)
-                drawCircle(CyberPalette.NeonCyan, radius = 3.6f, center = pt)
-            }
-
-            // 3. Components with rounded futuristic neon symbols
-            for (comp in scene.components) {
-                val isProbed = probedTarget != null && probedTarget.equals(comp.spec.id, ignoreCase = true)
-                drawPlacedComponent(
-                    comp = comp,
-                    fit = fit,
-                    isProbed = isProbed,
-                    pulsePhase = pulsePhase,
-                    lossWatts = deviceLossWatts[comp.spec.id],
-                    junctionTempC = deviceJunctionTempsC[comp.spec.id],
-                    labelPaint = labelPaint,
-                    valuePaint = valuePaint,
-                )
-            }
-
-            // 4. Rounded glassmorphic net telemetry badges + rounded GND symbol
-            for (badge in scene.badges) {
-                val pt = fit.toScreen(badge.position)
-                if (badge.isGround) {
-                    drawRoundedGround(pt, fit.scale)
-                } else {
-                    val isThermalBadge = badge.net.startsWith("TH:")
-                    val isControlBadge = badge.net.startsWith("CTRL:")
-                    val displayNet = badge.net.removePrefix("TH:").removePrefix("CTRL:")
-                    val isProbed = probedTarget != null && probedTarget.equals(displayNet, ignoreCase = true)
-                    val accent = when {
-                        isProbed -> CyberPalette.NeonCyan
-                        isControlBadge -> CyberPalette.MatrixEmerald
-                        isThermalBadge -> CyberPalette.NeonMagenta
-                        else -> CyberPalette.PlasmaAmber
-                    }
-                    if (isProbed) {
-                        drawCircle(
-                            color = CyberPalette.NeonCyan.copy(alpha = 0.28f * pulsePhase),
-                            radius = 15f,
-                            center = pt,
-                            style = Stroke(width = 1.8f),
-                        )
-                    }
-                    drawCircle(CyberPalette.VoidBg, radius = 5f, center = pt)
-                    drawCircle(accent, radius = 3.5f, center = pt)
-
-                    val text = when {
-                        isThermalBadge -> {
-                            val tNode = deviceJunctionTempsC[displayNet]
-                            if (tNode != null) "$displayNet · ${SiFormat.formatTempC(tNode)}" else displayNet
+            // Draw CAD magnetic snap grid dots in Draw mode so finger placement is effortless.
+            if (isDrawMode) {
+                val step = TouchSchematicEngine.GRID_STEP
+                var gx = step
+                while (gx < scene.width) {
+                    var gy = step
+                    while (gy < scene.height) {
+                        val pt = fit.toScreen(GridPoint(gx, gy))
+                        if (pt.x in 10f..(size.width - 10f) && pt.y in topReserve..(size.height - 10f)) {
+                            drawCircle(
+                                color = CyberPalette.NeonCyan.copy(alpha = 0.24f),
+                                radius = 2.0f,
+                                center = pt,
+                            )
                         }
-                        isControlBadge -> displayNet
-                        else -> {
-                            val voltage = nodeTelemetryVolts[displayNet]
-                            if (voltage != null) {
-                                "$displayNet · ${SiFormat.format(voltage, "V", 2)}"
-                            } else {
-                                displayNet
+                        gy += step
+                    }
+                    gx += step
+                }
+            }
+
+            if (scene.components.isNotEmpty() || scene.wires.isNotEmpty()) {
+                // 1. Draw glowing rounded-corner wire paths + animated photon particles
+                drawRoundedNetWires(
+                    wires = scene.wires,
+                    fit = fit,
+                    probedTarget = probedTarget,
+                    flowPhase = flowPhase,
+                )
+
+                // 2. Futuristic concentric junction vias
+                for (j in scene.junctions) {
+                    val pt = fit.toScreen(j)
+                    drawCircle(CyberPalette.NeonCyan.copy(alpha = 0.28f), radius = 9f, center = pt)
+                    drawCircle(CyberPalette.VoidBg, radius = 5.2f, center = pt)
+                    drawCircle(CyberPalette.NeonCyan, radius = 3.6f, center = pt)
+                }
+
+                // 3. Components with rounded futuristic neon symbols
+                for (comp in scene.components) {
+                    val isProbed = probedTarget != null && probedTarget.equals(comp.spec.id, ignoreCase = true)
+                    drawPlacedComponent(
+                        comp = comp,
+                        fit = fit,
+                        isProbed = isProbed,
+                        pulsePhase = pulsePhase,
+                        lossWatts = deviceLossWatts[comp.spec.id],
+                        junctionTempC = deviceJunctionTempsC[comp.spec.id],
+                        labelPaint = labelPaint,
+                        valuePaint = valuePaint,
+                    )
+                    // Highlight magnetic pin targets in Draw mode
+                    if (isDrawMode) {
+                        for (pin in listOf(comp.pinA, comp.pinB)) {
+                            val sp = fit.toScreen(pin)
+                            drawCircle(
+                                color = CyberPalette.NeonCyan.copy(alpha = 0.45f),
+                                radius = 5.5f,
+                                center = sp,
+                                style = Stroke(width = 1.4f),
+                            )
+                        }
+                    }
+                }
+
+                // 4. Rounded glassmorphic net telemetry badges + rounded GND symbol
+                for (badge in scene.badges) {
+                    val pt = fit.toScreen(badge.position)
+                    if (badge.isGround) {
+                        drawRoundedGround(pt, fit.scale)
+                    } else {
+                        val isThermalBadge = badge.net.startsWith("TH:")
+                        val isControlBadge = badge.net.startsWith("CTRL:")
+                        val displayNet = badge.net.removePrefix("TH:").removePrefix("CTRL:")
+                        val isProbed = probedTarget != null && probedTarget.equals(displayNet, ignoreCase = true)
+                        val accent = when {
+                            isProbed -> CyberPalette.NeonCyan
+                            isControlBadge -> CyberPalette.MatrixEmerald
+                            isThermalBadge -> CyberPalette.NeonMagenta
+                            else -> CyberPalette.PlasmaAmber
+                        }
+                        if (isProbed) {
+                            drawCircle(
+                                color = CyberPalette.NeonCyan.copy(alpha = 0.28f * pulsePhase),
+                                radius = 15f,
+                                center = pt,
+                                style = Stroke(width = 1.8f),
+                            )
+                        }
+                        drawCircle(CyberPalette.VoidBg, radius = 5f, center = pt)
+                        drawCircle(accent, radius = 3.5f, center = pt)
+
+                        val text = when {
+                            isThermalBadge -> {
+                                val tNode = deviceJunctionTempsC[displayNet]
+                                if (tNode != null) "$displayNet · ${SiFormat.formatTempC(tNode)}" else displayNet
+                            }
+                            isControlBadge -> displayNet
+                            else -> {
+                                val voltage = nodeTelemetryVolts[displayNet]
+                                if (voltage != null) {
+                                    "$displayNet · ${SiFormat.format(voltage, "V", 2)}"
+                                } else {
+                                    displayNet
+                                }
                             }
                         }
+                        badgePaint.color = accent.toArgb()
+                        badgePaint.textSize = (16f * fit.scale).coerceIn(11f, 22f)
+
+                        val textW = badgePaint.measureText(text)
+                        val pillH = badgePaint.textSize + 8f
+                        val pillW = textW + 14f
+                        val pillCenterY = pt.y - (20f * fit.scale).coerceIn(14f, 30f)
+                        val pillTl = Offset(pt.x - pillW * 0.5f, pillCenterY - pillH * 0.5f)
+                        val pillR = CornerRadius(pillH * 0.5f, pillH * 0.5f)
+
+                        drawRoundRect(
+                            color = CyberPalette.PanelElevated.copy(alpha = 0.88f),
+                            topLeft = pillTl,
+                            size = Size(pillW, pillH),
+                            cornerRadius = pillR,
+                        )
+                        drawRoundRect(
+                            color = accent.copy(alpha = if (isProbed) 0.85f else 0.48f),
+                            topLeft = pillTl,
+                            size = Size(pillW, pillH),
+                            cornerRadius = pillR,
+                            style = Stroke(width = 1.3f),
+                        )
+
+                        drawContext.canvas.nativeCanvas.drawText(
+                            text,
+                            pt.x,
+                            pillCenterY + badgePaint.textSize * 0.34f,
+                            badgePaint,
+                        )
                     }
-                    badgePaint.color = accent.toArgb()
-                    badgePaint.textSize = (16f * fit.scale).coerceIn(11f, 22f)
+                }
+            }
 
-                    val textW = badgePaint.measureText(text)
-                    val pillH = badgePaint.textSize + 8f
-                    val pillW = textW + 14f
-                    val pillCenterY = pt.y - (20f * fit.scale).coerceIn(14f, 30f)
-                    val pillTl = Offset(pt.x - pillW * 0.5f, pillCenterY - pillH * 0.5f)
-                    val pillR = CornerRadius(pillH * 0.5f, pillH * 0.5f)
-
-                    drawRoundRect(
-                        color = CyberPalette.PanelElevated.copy(alpha = 0.88f),
-                        topLeft = pillTl,
-                        size = Size(pillW, pillH),
-                        cornerRadius = pillR,
+            // 5. Live rubber-band preview under the user's finger while dragging
+            val startSc = dragStartScene
+            val endSc = dragCurrentScene
+            if (isDrawMode && startSc != null && endSc != null) {
+                val snapA = TouchSchematicEngine.findNearestPin(startSc, scene, radius = 34f)
+                val snapB = TouchSchematicEngine.findNearestPin(endSc, scene, radius = 34f)
+                if (selectedTool == DrawTool.WIRE) {
+                    val p1 = fit.toScreen(snapA?.first ?: TouchSchematicEngine.snapToGrid(startSc))
+                    val p2 = fit.toScreen(snapB?.first ?: TouchSchematicEngine.snapToGrid(endSc))
+                    val corner = Offset(p2.x, p1.y)
+                    val previewPath = Path().apply {
+                        moveTo(p1.x, p1.y)
+                        lineTo(corner.x, corner.y)
+                        lineTo(p2.x, p2.y)
+                    }
+                    drawPath(
+                        path = previewPath,
+                        color = CyberPalette.NeonCyan,
+                        style = Stroke(
+                            width = 3.2f,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)),
+                        ),
                     )
-                    drawRoundRect(
-                        color = accent.copy(alpha = if (isProbed) 0.85f else 0.48f),
-                        topLeft = pillTl,
-                        size = Size(pillW, pillH),
-                        cornerRadius = pillR,
-                        style = Stroke(width = 1.3f),
+                    drawCircle(CyberPalette.NeonCyan, radius = 7f, center = p1, style = Stroke(width = 2f))
+                    drawCircle(CyberPalette.NeonCyan, radius = 7f, center = p2, style = Stroke(width = 2f))
+                } else if (selectedTool.isComponent) {
+                    val preferVert = selectedTool == DrawTool.VOLTAGE_SOURCE ||
+                        selectedTool == DrawTool.CURRENT_SOURCE ||
+                        selectedTool == DrawTool.CAPACITOR
+                    val (gA, gB) = TouchSchematicEngine.normalizeComponentSpan(
+                        snapA?.first ?: startSc,
+                        snapB?.first ?: endSc,
+                        preferVertical = preferVert,
                     )
-
-                    drawContext.canvas.nativeCanvas.drawText(
-                        text,
-                        pt.x,
-                        pillCenterY + badgePaint.textSize * 0.34f,
-                        badgePaint,
+                    val sA = fit.toScreen(gA)
+                    val sB = fit.toScreen(gB)
+                    val previewAccent = when {
+                        selectedTool.isControl -> CyberPalette.MatrixEmerald
+                        selectedTool.isThermal -> CyberPalette.NeonMagenta
+                        else -> CyberPalette.NeonCyan
+                    }
+                    drawComponentSymbol(
+                        kind = previewKindForTool(selectedTool),
+                        pinA = sA,
+                        pinB = sB,
+                        scale = fit.scale,
+                        accent = previewAccent.copy(alpha = 0.85f),
+                        isProbed = true,
+                        pulsePhase = pulsePhase,
                     )
+                    drawCircle(previewAccent, radius = 8f, center = sA, style = Stroke(width = 2f))
+                    drawCircle(previewAccent, radius = 8f, center = sB, style = Stroke(width = 2f))
                 }
             }
         }
 
-        // Top-left futuristic HUD tag
-        Text(
-            text = "SCHEMATIC // ${circuit.name.uppercase()} [${circuit.components.size} PARTS]",
-            color = CyberPalette.NeonCyan.copy(alpha = 0.85f),
-            fontSize = 11.sp,
-            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+        // Top HUD bar + optional compact DrawTool palette
+        Column(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        )
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "${circuit.name.uppercase()} [${circuit.components.size}]",
+                    color = CyberPalette.NeonCyan.copy(alpha = 0.88f),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f),
+                )
+
+                // New empty schematic button ("NEU")
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(CyberPalette.PanelElevated.copy(alpha = 0.92f))
+                        .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(7.dp))
+                        .clickable(onClick = onNewEmptySchematic)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Neues leeres Schema",
+                        tint = CyberPalette.TextPrimary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "NEU",
+                        color = CyberPalette.TextPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 9.sp,
+                    )
+                }
+
+                // Toggle finger-touch Draw Mode ("ZEICHNEN" / "FERTIG")
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            if (isDrawMode) CyberPalette.NeonCyan else CyberPalette.PanelElevated.copy(alpha = 0.92f),
+                        )
+                        .border(
+                            1.dp,
+                            CyberPalette.NeonCyan.copy(alpha = 0.8f),
+                            RoundedCornerShape(7.dp),
+                        )
+                        .clickable(onClick = onToggleDrawMode)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isDrawMode) Icons.Rounded.Check else Icons.Rounded.Draw,
+                        contentDescription = "Per Finger zeichnen",
+                        tint = if (isDrawMode) CyberPalette.VoidBg else CyberPalette.NeonCyan,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = if (isDrawMode) "FERTIG" else "ZEICHNEN",
+                        color = if (isDrawMode) CyberPalette.VoidBg else CyberPalette.NeonCyan,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 9.sp,
+                    )
+                }
+            }
+
+            if (isDrawMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    DrawTool.entries.forEach { tool ->
+                        val active = tool == selectedTool
+                        val accent = when {
+                            tool == DrawTool.DELETE -> CyberPalette.ErrorRed
+                            tool == DrawTool.GND || tool.isControl -> CyberPalette.MatrixEmerald
+                            tool.isThermal -> CyberPalette.NeonMagenta
+                            else -> CyberPalette.NeonCyan
+                        }
+                        Text(
+                            text = tool.shortLabel,
+                            color = if (active) CyberPalette.VoidBg else accent,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (active) accent else CyberPalette.PanelElevated.copy(alpha = 0.92f),
+                                )
+                                .border(1.dp, accent.copy(alpha = if (active) 1f else 0.55f), RoundedCornerShape(7.dp))
+                                .clickable { onSelectDrawTool(tool) }
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
 
         if (circuit.components.isEmpty()) {
             Text(
-                text = "VOICE READY — SAY \"BAUE EINEN TIEFPASS\" OR \"BUCK 24V AUF 12V\"",
+                text = if (isDrawMode) {
+                    "FINGER-MODUS: BAUTEIL OBEN WÄHLEN & HIER ZIEHEN ODER TIPPEN"
+                } else {
+                    "LEERES SCHEMA — TIPPE „ZEICHNEN“ ODER SPRICH „TIEFPASS 1 KHZ“"
+                },
                 color = CyberPalette.TextSecondary,
-                fontSize = 12.sp,
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                modifier = Modifier.align(Alignment.Center),
+                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 16.dp),
+            )
+        }
+
+        if (isDrawMode) {
+            Text(
+                text = "${selectedTool.shortLabel}: ${selectedTool.hintDe}",
+                color = CyberPalette.TextPrimary.copy(alpha = 0.92f),
+                fontSize = 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp, start = 12.dp, end = 12.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CyberPalette.PanelElevated.copy(alpha = 0.90f))
+                    .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
     }
+}
+
+private fun previewKindForTool(tool: DrawTool): ComponentKind = when (tool) {
+    DrawTool.RESISTOR -> ComponentKind.Resistor(1_000.0)
+    DrawTool.CAPACITOR -> ComponentKind.Capacitor(10e-6)
+    DrawTool.INDUCTOR -> ComponentKind.Inductor(100e-6)
+    DrawTool.VOLTAGE_SOURCE -> ComponentKind.VoltageSource(SourceWaveform.Step(0.0, 12.0))
+    DrawTool.CURRENT_SOURCE -> ComponentKind.CurrentSource(SourceWaveform.Dc(0.1))
+    DrawTool.DIODE -> ComponentKind.Diode()
+    DrawTool.MOSFET -> ComponentKind.Mosfet(50_000.0, 0.5)
+    DrawTool.PI_CONTROLLER -> ComponentKind.PiController(12.0)
+    DrawTool.THERMAL_RESISTOR -> ComponentKind.ThermalResistor(10.0)
+    DrawTool.THERMAL_CAPACITOR -> ComponentKind.ThermalCapacitor(2.0)
+    DrawTool.THERMAL_AMBIENT -> ComponentKind.ThermalAmbient(25.0)
+    DrawTool.DEVICE_HEAT -> ComponentKind.DeviceHeat("Q1")
+    DrawTool.FIXED_TEMP -> ComponentKind.FixedTemperature(60.0)
+    DrawTool.HEAT_SOURCE -> ComponentKind.HeatSource(5.0)
+    else -> ComponentKind.Resistor(1_000.0)
 }
 
 /**
@@ -441,6 +756,10 @@ private data class FitTransform(
     val offsetY: Float,
 ) {
     fun toScreen(p: GridPoint): Offset = Offset(p.x * scale + offsetX, p.y * scale + offsetY)
+    fun toScene(pt: Offset): GridPoint = GridPoint(
+        x = (pt.x - offsetX) / scale.coerceAtLeast(1e-3f),
+        y = (pt.y - offsetY) / scale.coerceAtLeast(1e-3f),
+    )
 }
 
 private fun computeFitTransform(
@@ -449,10 +768,10 @@ private fun computeFitTransform(
     sceneH: Float,
     userScale: Float,
     userPan: Offset,
+    padTop: Float = 28f,
 ): FitTransform {
     val padX = 16f
-    val padTop = 28f
-    val padBottom = 14f
+    val padBottom = 18f
     val availW = (canvas.width - padX * 2f).coerceAtLeast(80f)
     val availH = (canvas.height - padTop - padBottom).coerceAtLeast(80f)
     val baseScale = min(availW / sceneW, availH / sceneH)
@@ -462,7 +781,7 @@ private fun computeFitTransform(
     return FitTransform(s, ox, oy)
 }
 
-private fun DrawScope.drawTelemetryGrid() {
+private fun DrawScope.drawTelemetryGrid(isDrawMode: Boolean = false) {
     val step = 36f
     var x = 0f
     while (x < size.width) {
@@ -475,14 +794,14 @@ private fun DrawScope.drawTelemetryGrid() {
         y += step
     }
 
-    // Subtle glowing rounded HUD viewport frame
+    // Subtle glowing rounded HUD viewport frame (stronger accent in finger-drawing mode)
     val inset = 8f
     drawRoundRect(
-        color = CyberPalette.NeonCyan.copy(alpha = 0.22f),
+        color = CyberPalette.NeonCyan.copy(alpha = if (isDrawMode) 0.65f else 0.22f),
         topLeft = Offset(inset, inset),
         size = Size((size.width - inset * 2f).coerceAtLeast(1f), (size.height - inset * 2f).coerceAtLeast(1f)),
         cornerRadius = CornerRadius(14f, 14f),
-        style = Stroke(width = 1.4f),
+        style = Stroke(width = if (isDrawMode) 2.0f else 1.4f),
     )
 }
 

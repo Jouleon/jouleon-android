@@ -33,15 +33,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.jouleon.android.bridge.ComponentSpec
+import org.jouleon.android.layout.DrawTool
+import org.jouleon.android.layout.GridPoint
 import org.jouleon.android.ui.theme.CyberPalette
 import org.jouleon.android.voice.SpeechUiState
 
 /**
- * Slim Jouleon Schematic Android cockpit screen:
+ * Slim Jouleon Simple Schematic Android cockpit screen:
  * - Official Jouleon-S logo + Jouleon slate-navy / amber-gold / ivory palette
  * - Portrait SPLIT: Schematic (top) + Signal Plotter / Losses (bottom)
  * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact voice bar
- * - Prominent SPLIT | SCHEMA | PLOT buttons, ? Help sheet, and VERLUSTE panel
+ * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Voice + Gemini Nano
  */
 @Composable
 fun MainScreen(
@@ -52,6 +55,15 @@ fun MainScreen(
     onUndoClick: () -> Unit,
     onQuickVoicePhrase: (String) -> Unit,
     onProbeSelected: (String) -> Unit,
+    onToggleDrawMode: () -> Unit,
+    onNewEmptySchematic: () -> Unit,
+    onSelectDrawTool: (DrawTool) -> Unit,
+    onDrawGestureFinished: (GridPoint, GridPoint) -> Unit,
+    onDrawTap: (GridPoint, String?) -> Unit,
+    onSaveEditedComponent: (ComponentSpec) -> Unit,
+    onRotateEditingComponent: () -> Unit,
+    onDeleteEditingComponent: () -> Unit,
+    onDismissEditDialog: () -> Unit,
     onToggleTrace: (String) -> Unit,
     onViewportChange: (ViewportMode) -> Unit,
     onToggleLossesPanel: () -> Unit,
@@ -146,7 +158,16 @@ fun MainScreen(
                         nodeTelemetryVolts = uiState.nodeTelemetryVolts,
                         deviceLossWatts = uiState.deviceLossWatts,
                         deviceJunctionTempsC = uiState.thermalNodeTempsC,
+                        isDrawMode = uiState.isDrawMode,
+                        selectedTool = uiState.selectedTool,
+                        customPlacements = uiState.customPlacements,
+                        customWires = uiState.customWires,
                         onProbeSelected = onProbeSelected,
+                        onToggleDrawMode = onToggleDrawMode,
+                        onNewEmptySchematic = onNewEmptySchematic,
+                        onSelectDrawTool = onSelectDrawTool,
+                        onDrawGestureFinished = onDrawGestureFinished,
+                        onDrawTap = onDrawTap,
                         modifier = Modifier
                             .fillMaxHeight()
                             .weight(0.5f),
@@ -181,7 +202,16 @@ fun MainScreen(
                             nodeTelemetryVolts = uiState.nodeTelemetryVolts,
                             deviceLossWatts = uiState.deviceLossWatts,
                             deviceJunctionTempsC = uiState.thermalNodeTempsC,
+                            isDrawMode = uiState.isDrawMode,
+                            selectedTool = uiState.selectedTool,
+                            customPlacements = uiState.customPlacements,
+                            customWires = uiState.customWires,
                             onProbeSelected = onProbeSelected,
+                            onToggleDrawMode = onToggleDrawMode,
+                            onNewEmptySchematic = onNewEmptySchematic,
+                            onSelectDrawTool = onSelectDrawTool,
+                            onDrawGestureFinished = onDrawGestureFinished,
+                            onDrawTap = onDrawTap,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.46f else 1f),
@@ -231,6 +261,18 @@ fun MainScreen(
                 onQuickVoicePhrase = onQuickVoicePhrase,
             )
         }
+    }
+
+    uiState.editingComponent?.let { comp ->
+        ComponentEditDialog(
+            component = comp,
+            availableNets = uiState.availableNets,
+            canRotate = true,
+            onSave = onSaveEditedComponent,
+            onRotate = onRotateEditingComponent,
+            onDelete = onDeleteEditingComponent,
+            onDismiss = onDismissEditDialog,
+        )
     }
 
     if (uiState.showHelpDialog) {
