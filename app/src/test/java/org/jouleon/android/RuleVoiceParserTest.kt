@@ -96,4 +96,13 @@ class RuleVoiceParserTest {
             ),
         )
     }
+
+    @Test
+    fun parsesHelpLossesAndJunctionTemperatureCommands() {
+        assertEquals(VoiceCommand.ShowHelp, RuleVoiceParser.parse("Hilfe", empty))
+        assertEquals(VoiceCommand.ShowLosses, RuleVoiceParser.parse("Zeige Halbleiterverluste", empty))
+        val tj = RuleVoiceParser.parse("Temperatur auf 100 Grad", empty)
+        assertTrue(tj is VoiceCommand.SetJunctionTemp)
+        assertEquals(100.0, (tj as VoiceCommand.SetJunctionTemp).tJC, 1e-6)
+    }
 }

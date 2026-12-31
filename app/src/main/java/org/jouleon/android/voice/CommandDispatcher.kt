@@ -16,6 +16,9 @@ data class DispatchOutcome(
     val focusSignal: String? = null,
     val switchView: String? = null,
     val circuitChanged: Boolean = false,
+    val showLosses: Boolean = false,
+    val showHelp: Boolean = false,
+    val junctionTempC: Double? = null,
 )
 
 /**
@@ -42,10 +45,11 @@ object CommandDispatcher {
                 ),
             )
             if (tpl.ok && tpl.circuit != null) {
+                val curTj = (currentAnalysis as? AnalysisKind.Transient)?.tJC ?: 25.0
                 val suggested = when (tpl.suggestedMode) {
                     "ac" -> AnalysisKind.Ac()
                     "dc" -> AnalysisKind.Dc
-                    else -> AnalysisKind.Transient(tStop = tpl.suggestedTStop ?: 5e-3)
+                    else -> AnalysisKind.Transient(tStop = tpl.suggestedTStop ?: 5e-3, tJC = curTj)
                 }
                 DispatchOutcome(
                     circuit = tpl.circuit,
@@ -134,6 +138,7 @@ object CommandDispatcher {
         }
 
         is VoiceCommand.RunSimulation -> {
+            val curTj = (currentAnalysis as? AnalysisKind.Transient)?.tJC ?: 25.0
             val nextMode = when (command.mode) {
                 "ac" -> AnalysisKind.Ac(
                     fStart = command.fStart ?: 10.0,
@@ -142,7 +147,7 @@ object CommandDispatcher {
                 "dc" -> AnalysisKind.Dc
                 else -> {
                     val existingStop = (currentAnalysis as? AnalysisKind.Transient)?.tStop ?: 5e-3
-                    AnalysisKind.Transient(tStop = command.tStop ?: existingStop)
+                    AnalysisKind.Transient(tStop = command.tStop ?: existingStop, tJC = curTj)
                 }
             }
             val label = when (nextMode) {
@@ -167,6 +172,35 @@ object CommandDispatcher {
             circuit = current,
             message = "View → ${command.view}",
             switchView = command.view,
+        )
+
+        VoiceCommand.ShowLosses -> {
+            val curTr = currentAnalysis as? AnalysisKind.Transient
+            val nextAnalysis = curTr ?: AnalysisKind.Transient(tStop = 1e-3, tJC = 25.0)
+            DispatchOutcome(
+                circuit = current,
+                message = "Halbleiterverluste (jouleon-core)",
+                runAnalysis = nextAnalysis,
+                showLosses = true,
+            )
+        }
+
+        is VoiceCommand.SetJunctionTemp -> {
+            val curStop = (currentAnalysis as? AnalysisKind.Transient)?.tStop ?: 1e-3
+            val tj = command.tJC.coerceIn(-40.0, 200.0)
+            DispatchOutcome(
+                circuit = current,
+                message = "Sperrschichttemperatur T_j → ${tj.toInt()} °C",
+                runAnalysis = AnalysisKind.Transient(tStop = curStop, tJC = tj),
+                showLosses = true,
+                junctionTempC = tj,
+            )
+        }
+
+        VoiceCommand.ShowHelp -> DispatchOutcome(
+            circuit = current,
+            message = "Befehlsübersicht geöffnet",
+            showHelp = true,
         )
 
         VoiceCommand.Undo -> if (previous != null) {

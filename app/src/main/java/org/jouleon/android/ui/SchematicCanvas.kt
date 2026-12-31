@@ -66,6 +66,7 @@ fun SchematicCanvas(
     circuit: CircuitSpec,
     probedTarget: String?,
     nodeTelemetryVolts: Map<String, Double>,
+    deviceLossWatts: Map<String, Double> = emptyMap(),
     onProbeSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -204,6 +205,7 @@ fun SchematicCanvas(
                     fit = fit,
                     isProbed = isProbed,
                     pulsePhase = pulsePhase,
+                    lossWatts = deviceLossWatts[comp.spec.id],
                     labelPaint = labelPaint,
                     valuePaint = valuePaint,
                 )
@@ -464,6 +466,7 @@ private fun DrawScope.drawPlacedComponent(
     fit: FitTransform,
     isProbed: Boolean,
     pulsePhase: Float,
+    lossWatts: Double?,
     labelPaint: Paint,
     valuePaint: Paint,
 ) {
@@ -501,10 +504,20 @@ private fun DrawScope.drawPlacedComponent(
     valuePaint.color = accent.toArgb()
 
     drawContext.canvas.nativeCanvas.drawText(comp.spec.id, labelOffset.x, labelOffset.y, labelPaint)
+    val lineStep = (18.5f * fit.scale).coerceIn(16f, 25f)
     drawContext.canvas.nativeCanvas.drawText(
         SiFormat.formatComponentValue(comp.spec.kind),
         labelOffset.x,
-        labelOffset.y + (18.5f * fit.scale).coerceIn(16f, 25f),
+        labelOffset.y + lineStep,
         valuePaint,
     )
+    if (lossWatts != null && lossWatts > 0.0) {
+        valuePaint.color = CyberPalette.NeonMagenta.toArgb()
+        drawContext.canvas.nativeCanvas.drawText(
+            "P ${SiFormat.format(lossWatts, "W", 2)}",
+            labelOffset.x,
+            labelOffset.y + lineStep * 2f,
+            valuePaint,
+        )
+    }
 }

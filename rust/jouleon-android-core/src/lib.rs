@@ -184,6 +184,7 @@ mod tests {
                 t_stop,
                 max_points: 600,
                 use_dc_initial: false,
+                t_j_c: 25.0,
             },
         };
         let resp = sim::run_simulation(&req);
@@ -264,33 +265,131 @@ mod tests {
         assert!((v_out - 3.0).abs() < 1e-9, "v_out={v_out} V vs 3.0 V");
     }
 
-    /// Independent check: asynchronous buck converter template settles near D * V_in minus diode drop.
+    /// Independent check: buck converter reports positive MOSFET + diode conduction & switching
+    /// losses via `jouleon-core`, and MOSFET conduction loss rises with junction temperature T_j.
     #[test]
-    fn buck_converter_switching_transient_runs_cleanly() {
+    fn buck_converter_switching_transient_and_losses_work() {
         let tpl = templates::build_template(&TemplateRequest {
             template: "buck_converter".into(),
             param_a: Some(24.0),
             param_b: Some(12.0),
             f_sw: Some(50_000.0),
         });
-        let req = SimulationRequest {
-            circuit: tpl.circuit.unwrap(),
-            analysis: AnalysisKind::Transient {
-                t_stop: 2e-3,
-                max_points: 500,
-                use_dc_initial: false,
-            },
+        let circuit = tpl.circuit.unwrap();
+        let run_at_tj = |t_j_c: f64| {
+            let req = SimulationRequest {
+                circuit: circuit.clone(),
+                analysis: AnalysisKind::Transient {
+                    t_stop: 2e-3,
+                    max_points: 500,
+                    use_dc_initial: false,
+                    t_j_c,
+                },
+            };
+            sim::run_simulation(&req)
         };
-        let resp = sim::run_simulation(&req);
-        assert!(resp.ok, "buck error: {:?}", resp.error);
-        let tr = resp.transient.unwrap();
-        let out = tr.node_voltages.iter().find(|s| s.target == "OUT").unwrap();
+
+        let resp25 = run_at_tj(25.0);
+        assert!(resp25.ok, "buck error: {:?}", resp25.error);
+        let tr25 = resp25.transient.unwrap();
+        let out = tr25
+            .node_voltages
+            .iter()
+            .find(|s| s.target == "OUT")
+            .unwrap();
         let v_final = *out.values.last().unwrap();
         assert!(
             v_final > 9.0 && v_final < 13.0,
             "unexpected buck output voltage: {v_final} V"
         );
-        assert!(resp.diagnostics.unwrap().events > 10);
+        assert!(resp25.diagnostics.unwrap().events > 10);
+
+        let losses25 = tr25
+            .semiconductor_losses
+            .expect("buck must compute semiconductor losses");
+        assert_eq!(losses25.devices.len(), 2);
+        let q1_25 = losses25.devices.iter().find(|d| d.id == "Q1").unwrap();
+        let d1_25 = losses25.devices.iter().find(|d| d.id == "D1").unwrap();
+        assert!(q1_25.conduction_w > 0.0 && q1_25.switching_w > 0.0);
+        assert!(d1_25.conduction_w > 0.0);
+
+        let resp125 = run_at_tj(125.0);
+        let losses125 = resp125.transient.unwrap().semiconductor_losses.unwrap();
+        let q1_125 = losses125.devices.iter().find(|d| d.id == "Q1").unwrap();
+        assert!(
+            q1_125.conduction_w > q1_25.conduction_w,
+            "MOSFET conduction loss must rise with T_j: 25C={} W vs 125C={} W",
+            q1_25.conduction_w,
+            q1_125.conduction_w
+        );
+    }
+
+    /// Independent closed-form verification: resistive load switched at D = 0.5 has
+    /// P_cond = D * I_on^2 * R_on with I_on = V / (R_load + R_on).
+    #[test]
+    fn switched_mosfet_conduction_loss_matches_closed_form() {
+        let circuit = model::CircuitSpec {
+            name: "Resistive Switch".into(),
+            components: vec![
+                model::ComponentSpec {
+                    id: "V1".into(),
+                    kind: model::ComponentKind::VoltageSource {
+                        waveform: model::SourceWaveform::Dc { value: 20.0 },
+                    },
+                    node_a: "IN".into(),
+                    node_b: "GND".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                model::ComponentSpec {
+                    id: "Q1".into(),
+                    kind: model::ComponentKind::Mosfet {
+                        f_sw: 10_000.0,
+                        duty: 0.5,
+                        r_on: 0.1,
+                        r_off: 1e6,
+                        body_v_f0: 0.7,
+                        complementary: false,
+                        e_on_ref: 0.0,
+                        e_off_ref: 0.0,
+                    },
+                    node_a: "IN".into(),
+                    node_b: "OUT".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+                model::ComponentSpec {
+                    id: "R1".into(),
+                    kind: model::ComponentKind::Resistor { r: 10.0 },
+                    node_a: "OUT".into(),
+                    node_b: "GND".into(),
+                    node_c: None,
+                    node_d: None,
+                },
+            ],
+        };
+        let req = SimulationRequest {
+            circuit,
+            analysis: AnalysisKind::Transient {
+                t_stop: 1e-3,
+                max_points: 400,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        };
+        let resp = sim::run_simulation(&req);
+        assert!(resp.ok, "unexpected error: {:?}", resp.error);
+        let losses = resp.transient.unwrap().semiconductor_losses.unwrap();
+        let q1 = &losses.devices[0];
+        let i_on = 20.0 / (10.0 + 0.1);
+        let expected_p_cond = 0.5 * i_on * i_on * 0.1;
+        assert!(
+            (q1.conduction_w - expected_p_cond).abs() < 1e-3,
+            "P_cond={} W vs closed form {} W",
+            q1.conduction_w,
+            expected_p_cond
+        );
+        assert!(q1.switching_w.abs() < 1e-9);
     }
 
     /// Missing ground is caught cleanly without panicking.

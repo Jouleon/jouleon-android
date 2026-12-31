@@ -66,6 +66,9 @@ pub enum ComponentKind {
         /// Off-state resistance in Ω (default 1e6 Ω).
         #[serde(default = "default_r_off")]
         r_off: f64,
+        /// Reverse-recovery energy E_rec at reference test point in J (default 5e-6 J).
+        #[serde(default = "default_e_rec")]
+        e_rec_ref: f64,
     },
     /// PWM-controlled switch between `node_a` and `node_b`.
     Switch {
@@ -82,6 +85,12 @@ pub enum ComponentKind {
         /// Whether the gate signal is inverted (low-side complementary switch).
         #[serde(default)]
         complementary: bool,
+        /// Turn-on energy at reference point in J (default 15e-6 J).
+        #[serde(default = "default_e_on")]
+        e_on_ref: f64,
+        /// Turn-off energy at reference point in J (default 10e-6 J).
+        #[serde(default = "default_e_off")]
+        e_off_ref: f64,
     },
     /// MOSFET (switch + antiparallel body diode) from drain (`node_a`) to source (`node_b`).
     Mosfet {
@@ -89,7 +98,7 @@ pub enum ComponentKind {
         f_sw: f64,
         /// Duty cycle in (0, 1).
         duty: f64,
-        /// Channel on-state resistance in Ω (default 0.05 Ω).
+        /// Channel on-state resistance at 25 °C in Ω (default 0.05 Ω).
         #[serde(default = "default_r_on")]
         r_on: f64,
         /// Off-state resistance in Ω (default 1e6 Ω).
@@ -101,6 +110,12 @@ pub enum ComponentKind {
         /// Whether the gate signal is inverted.
         #[serde(default)]
         complementary: bool,
+        /// Turn-on energy at reference point (10 A, 48 V, 25 °C) in J (default 15e-6 J).
+        #[serde(default = "default_e_on")]
+        e_on_ref: f64,
+        /// Turn-off energy at reference point (10 A, 48 V, 25 °C) in J (default 10e-6 J).
+        #[serde(default = "default_e_off")]
+        e_off_ref: f64,
     },
     /// Operational amplifier: output `node_a`, reference `node_b`, non-inverting `node_c`,
     /// inverting `node_d`. Ideal when `gain_ol` and `gbw` are omitted; single-pole otherwise.
@@ -127,6 +142,22 @@ fn default_r_on() -> f64 {
 
 fn default_r_off() -> f64 {
     1e6
+}
+
+fn default_e_on() -> f64 {
+    15e-6
+}
+
+fn default_e_off() -> f64 {
+    10e-6
+}
+
+fn default_e_rec() -> f64 {
+    5e-6
+}
+
+fn default_t_j_c() -> f64 {
+    25.0
 }
 
 /// Time-domain source waveform in SI units (V or A; times in s; frequency in Hz; phase in rad).
@@ -191,6 +222,9 @@ pub enum AnalysisKind {
         /// Start from DC operating point instead of element initial conditions (default false).
         #[serde(default)]
         use_dc_initial: bool,
+        /// Junction temperature T_j in °C for semiconductor loss evaluation (default 25 °C).
+        #[serde(default = "default_t_j_c")]
+        t_j_c: f64,
     },
     /// Small-signal AC frequency sweep (Bode plot) on linear circuits.
     Ac {
@@ -276,6 +310,42 @@ pub struct TransientOutput {
     pub element_currents: Vec<SignalSeries>,
     /// Duration of the simulation in s.
     pub t_stop: f64,
+    /// Semiconductor loss breakdown computed by `jouleon_core::circuit::losses::circuit_losses`
+    /// when switches, MOSFETs, or diodes are present in the circuit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semiconductor_losses: Option<SemiconductorLossOutput>,
+}
+
+/// Semiconductor loss summary for the switching transient, computed exclusively by `jouleon-core`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SemiconductorLossOutput {
+    /// Averaging window length in s.
+    pub window_s: f64,
+    /// Junction temperature T_j in °C used for device models.
+    pub t_j_c: f64,
+    /// Total semiconductor loss (conduction + switching + recovery) in W.
+    pub total_w: f64,
+    /// Net average power delivered by all sources over the window in W.
+    pub p_sources_w: f64,
+    /// Total average power dissipated in the circuit over the window in W.
+    pub p_dissipated_w: f64,
+    /// Per-device loss breakdown.
+    pub devices: Vec<DeviceLossEntry>,
+}
+
+/// Period-average losses of one semiconductor device (MOSFET, switch, or diode) in W.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceLossEntry {
+    /// Component identifier (e.g. `"Q1"`, `"D1"`).
+    pub id: String,
+    /// Device category label (`"MOSFET"`, `"Switch"`, `"Diode"`).
+    pub kind: String,
+    /// Conduction loss in W.
+    pub conduction_w: f64,
+    /// Switching + reverse-recovery loss in W.
+    pub switching_w: f64,
+    /// Total device loss in W (`conduction_w + switching_w`).
+    pub total_w: f64,
 }
 
 /// One time-domain signal trace ready for interactive plotting.

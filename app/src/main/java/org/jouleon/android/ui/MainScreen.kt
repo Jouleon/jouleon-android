@@ -17,9 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,11 +37,11 @@ import org.jouleon.android.ui.theme.CyberPalette
 import org.jouleon.android.voice.SpeechUiState
 
 /**
- * Slim Jouleon Android cockpit screen:
- * - Official Jouleon logo + Jouleon slate-navy / amber-gold / ivory palette
- * - Portrait SPLIT: Schematic (top) + Signal Plotter (bottom)
- * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter (RIGHT) with compact voice bar
- * - Prominent SPLIT | SCHEMA | PLOT buttons + direct "NUR PLOT" fullscreen toggle on the plotter
+ * Slim Jouleon Schematic Android cockpit screen:
+ * - Official Jouleon-S logo + Jouleon slate-navy / amber-gold / ivory palette
+ * - Portrait SPLIT: Schematic (top) + Signal Plotter / Losses (bottom)
+ * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact voice bar
+ * - Prominent SPLIT | SCHEMA | PLOT buttons, ? Help sheet, and VERLUSTE panel
  */
 @Composable
 fun MainScreen(
@@ -50,6 +54,10 @@ fun MainScreen(
     onProbeSelected: (String) -> Unit,
     onToggleTrace: (String) -> Unit,
     onViewportChange: (ViewportMode) -> Unit,
+    onToggleLossesPanel: () -> Unit,
+    onSelectJunctionTemp: (Double) -> Unit,
+    onOpenHelp: () -> Unit,
+    onDismissHelp: () -> Unit,
     onDismissPhotoDialog: () -> Unit,
 ) {
     BoxWithConstraints(
@@ -62,7 +70,7 @@ fun MainScreen(
         val isLandscape = maxWidth > maxHeight
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar with official Jouleon logo + SPLIT / SCHEMA / PLOT switcher
+            // Top bar with official Jouleon-S logo + SPLIT / SCHEMA / PLOT + ? Help button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -74,10 +82,10 @@ fun MainScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    JouleonLogoMark(modifier = Modifier.size(if (isLandscape) 26.dp else 30.dp))
+                    JouleonLogoMark(modifier = Modifier.size(if (isLandscape) 26.dp else 32.dp))
                     Column {
                         Text(
-                            text = "JOULEON",
+                            text = "JOULEON S",
                             color = CyberPalette.TextPrimary,
                             style = MaterialTheme.typography.titleMedium,
                         )
@@ -92,7 +100,10 @@ fun MainScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
                     ViewportChip("SPLIT", uiState.viewportMode == ViewportMode.SPLIT) {
                         onViewportChange(ViewportMode.SPLIT)
                     }
@@ -101,6 +112,22 @@ fun MainScreen(
                     }
                     ViewportChip("PLOT", uiState.viewportMode == ViewportMode.PLOT) {
                         onViewportChange(ViewportMode.PLOT)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(CyberPalette.PanelElevated)
+                            .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.65f), CircleShape)
+                            .clickable(onClick = onOpenHelp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = "Hilfe & Sprachbefehle",
+                            tint = CyberPalette.NeonCyan,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
@@ -123,6 +150,7 @@ fun MainScreen(
                         circuit = uiState.circuit,
                         probedTarget = uiState.probedTarget,
                         nodeTelemetryVolts = uiState.nodeTelemetryVolts,
+                        deviceLossWatts = uiState.deviceLossWatts,
                         onProbeSelected = onProbeSelected,
                         modifier = Modifier
                             .fillMaxHeight()
@@ -140,6 +168,10 @@ fun MainScreen(
                         onToggleTrace = onToggleTrace,
                         isPlotFullscreen = false,
                         onTogglePlotFullscreen = togglePlotOnly,
+                        showLossesPanel = uiState.showLossesPanel,
+                        onToggleLossesPanel = onToggleLossesPanel,
+                        junctionTempC = uiState.junctionTempC,
+                        onSelectJunctionTemp = onSelectJunctionTemp,
                         modifier = Modifier
                             .fillMaxHeight()
                             .weight(0.5f),
@@ -152,6 +184,7 @@ fun MainScreen(
                             circuit = uiState.circuit,
                             probedTarget = uiState.probedTarget,
                             nodeTelemetryVolts = uiState.nodeTelemetryVolts,
+                            deviceLossWatts = uiState.deviceLossWatts,
                             onProbeSelected = onProbeSelected,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -175,6 +208,10 @@ fun MainScreen(
                             onToggleTrace = onToggleTrace,
                             isPlotFullscreen = uiState.viewportMode == ViewportMode.PLOT,
                             onTogglePlotFullscreen = togglePlotOnly,
+                            showLossesPanel = uiState.showLossesPanel,
+                            onToggleLossesPanel = onToggleLossesPanel,
+                            junctionTempC = uiState.junctionTempC,
+                            onSelectJunctionTemp = onSelectJunctionTemp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.52f else 1f),
@@ -198,6 +235,14 @@ fun MainScreen(
                 onQuickVoicePhrase = onQuickVoicePhrase,
             )
         }
+    }
+
+    if (uiState.showHelpDialog) {
+        HelpCommandDialog(
+            coreVersion = uiState.coreVersion,
+            onSelectExample = onQuickVoicePhrase,
+            onDismiss = onDismissHelp,
+        )
     }
 
     if (uiState.photoDraft != null || uiState.photoDialogMessage != null) {

@@ -37,7 +37,10 @@ data class CockpitUiState(
     val enabledTraces: Set<String> = setOf("V(IN)", "V(OUT)"),
     val probedTarget: String? = "OUT",
     val viewportMode: ViewportMode = ViewportMode.SPLIT,
-    val feedbackMessage: String = "Speak a circuit command or tap a voice hint",
+    val showLossesPanel: Boolean = false,
+    val showHelpDialog: Boolean = false,
+    val junctionTempC: Double = 25.0,
+    val feedbackMessage: String = "Sprachbefehl sprechen oder ? für Hilfe tippen",
     val isProcessingVoice: Boolean = false,
     val isSimulating: Boolean = false,
     val nanoStatus: NanoStatus = NanoStatus.CHECKING,
@@ -55,6 +58,12 @@ data class CockpitUiState(
             }
             return map
         }
+
+    /** Total semiconductor loss in W per component id (from jouleon-core output). */
+    val deviceLossWatts: Map<String, Double>
+        get() = simulation?.transient?.semiconductorLosses?.devices
+            ?.associate { it.id to it.totalW }
+            .orEmpty()
 }
 
 class JouleonViewModel : ViewModel() {
@@ -161,6 +170,20 @@ class JouleonViewModel : ViewModel() {
         _uiState.update { it.copy(viewportMode = mode) }
     }
 
+    fun onToggleLossesPanel() {
+        _uiState.update { it.copy(showLossesPanel = !it.showLossesPanel) }
+    }
+
+    fun onSelectJunctionTemp(tempC: Double) {
+        viewModelScope.launch {
+            applyVoiceCommand(VoiceCommand.SetJunctionTemp(tempC), "T_j")
+        }
+    }
+
+    fun onShowHelp(show: Boolean) {
+        _uiState.update { it.copy(showHelpDialog = show) }
+    }
+
     fun onPhotoSelected(bitmap: Bitmap) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessingVoice = true, feedbackMessage = "Inspecting photo on-device…") }
@@ -224,6 +247,9 @@ class JouleonViewModel : ViewModel() {
                 analysis = outcome.runAnalysis ?: st.analysis,
                 viewportMode = nextMode,
                 probedTarget = outcome.focusSignal ?: st.probedTarget,
+                showLossesPanel = if (outcome.showLosses) true else if (outcome.circuitChanged) false else st.showLossesPanel,
+                showHelpDialog = if (outcome.showHelp) true else st.showHelpDialog,
+                junctionTempC = outcome.junctionTempC ?: st.junctionTempC,
                 feedbackMessage = "[$engineLabel] ${outcome.message}",
             )
         }
@@ -235,7 +261,7 @@ class JouleonViewModel : ViewModel() {
         if (outcome.runAnalysis != null && outcome.circuit.components.isNotEmpty() && JouleonNative.isLoaded) {
             runSimulation(outcome.circuit, outcome.runAnalysis)
         } else if (outcome.circuit.components.isEmpty()) {
-            _uiState.update { it.copy(simulation = null) }
+            _uiState.update { it.copy(simulation = null, showLossesPanel = false) }
         }
     }
 

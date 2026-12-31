@@ -108,7 +108,10 @@ class GeminiNanoParser {
         // Fast-path unambiguous control words without waking the NPU.
         if (ruleFirst is VoiceCommand.Undo ||
             ruleFirst is VoiceCommand.Clear ||
-            ruleFirst is VoiceCommand.SwitchView
+            ruleFirst is VoiceCommand.SwitchView ||
+            ruleFirst is VoiceCommand.ShowHelp ||
+            ruleFirst is VoiceCommand.ShowLosses ||
+            ruleFirst is VoiceCommand.SetJunctionTemp
         ) {
             return ParsedVoiceResult(ruleFirst, "RULES")
         }
@@ -151,13 +154,13 @@ class GeminiNanoParser {
 Return ONLY one JSON object for the circuit command (SI units: Ω,F,H,V,A,s,Hz).
 Actions:
 - {"action":"load_template","template":"rc_lowpass|rc_highpass|rlc_step|rlc_bandpass|buck_converter|half_wave_rectifier|voltage_divider|inverting_opamp","param_a":number,"param_b":number}
-- {"action":"add_component","kind":"resistor|capacitor|inductor|voltage_source|diode|switch","id":"R2","value":1000,"node_a":"OUT","node_b":"GND"}
+- {"action":"add_component","kind":"resistor|capacitor|inductor|voltage_source|diode|switch|mosfet","id":"R2","value":1000,"node_a":"OUT","node_b":"GND"}
 - {"action":"set_value","id":"R1","value":10000}
 - {"action":"remove_component","id":"R2"}
 - {"action":"run_simulation","mode":"transient|ac|dc","t_stop":0.01}
-- {"action":"focus_signal","target":"OUT"}
-- {"action":"switch_view","view":"split|schematic|plot"}
-- {"action":"undo"} or {"action":"clear"}
+- {"action":"show_losses"} or {"action":"set_junction_temp","value":100}
+- {"action":"focus_signal","target":"OUT"} or {"action":"switch_view","view":"split|schematic|plot"}
+- {"action":"show_help"} or {"action":"undo"} or {"action":"clear"}
 State: parts=[$parts] nets=[$nets]
 Input: "$transcript"
 JSON:

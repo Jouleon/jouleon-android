@@ -4,16 +4,18 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use jouleon_core::circuit::losses::{circuit_losses, DeviceSpec, SwitchModel};
 use jouleon_core::circuit::waveform::decimate_min_max;
 use jouleon_core::circuit::{
     log_frequencies, AcSource, Circuit, Complex, ElementKind, NodeId, OpAmpModel, Pwm,
-    SwitchingOptions, Waveform,
+    SwitchingOptions, SwitchingResult, Waveform,
 };
+use jouleon_core::losses::{DiodeParams, EnergyScaling, FreewheelData, MosfetParams};
 
 use crate::model::{
-    AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentKind, DcOutput, NamedScalar,
-    SignalSeries, SimulationDiagnostics, SimulationRequest, SimulationResponse, SourceWaveform,
-    TransientOutput, ValidationReport,
+    AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentKind, DcOutput, DeviceLossEntry,
+    NamedScalar, SemiconductorLossOutput, SignalSeries, SimulationDiagnostics, SimulationRequest,
+    SimulationResponse, SourceWaveform, TransientOutput, ValidationReport,
 };
 
 /// Returns true if a net name refers to ground (`GND`, `0`, `GROUND`, case-insensitive).
@@ -115,7 +117,9 @@ pub fn build_core_circuit(spec: &CircuitSpec) -> Result<(Circuit, Vec<String>), 
             ComponentKind::CurrentSource { waveform } => {
                 circuit.current_source(id, a, b, to_waveform(waveform));
             }
-            ComponentKind::Diode { v_f0, r_on, r_off } => {
+            ComponentKind::Diode {
+                v_f0, r_on, r_off, ..
+            } => {
                 circuit.diode(id, a, b, *r_on, *r_off, *v_f0);
             }
             ComponentKind::Switch {
@@ -124,6 +128,7 @@ pub fn build_core_circuit(spec: &CircuitSpec) -> Result<(Circuit, Vec<String>), 
                 r_on,
                 r_off,
                 complementary,
+                ..
             } => {
                 let mut gate = Pwm::new(*f_sw, *duty);
                 gate.complementary = *complementary;
@@ -136,6 +141,7 @@ pub fn build_core_circuit(spec: &CircuitSpec) -> Result<(Circuit, Vec<String>), 
                 r_off,
                 body_v_f0,
                 complementary,
+                ..
             } => {
                 let mut gate = Pwm::new(*f_sw, *duty);
                 gate.complementary = *complementary;
@@ -266,12 +272,15 @@ pub fn run_simulation(req: &SimulationRequest) -> SimulationResponse {
             t_stop,
             max_points,
             use_dc_initial,
+            t_j_c,
         } => run_transient(
+            &req.circuit,
             &circuit,
             &visible_nets,
             *t_stop,
             *max_points,
             *use_dc_initial,
+            *t_j_c,
         ),
         AnalysisKind::Ac {
             source,
@@ -407,11 +416,13 @@ fn run_dc(circuit: &Circuit, visible_nets: &[String]) -> SimulationResponse {
 }
 
 fn run_transient(
+    spec: &CircuitSpec,
     circuit: &Circuit,
     visible_nets: &[String],
     t_stop: f64,
     max_points: usize,
     use_dc_initial: bool,
+    t_j_c: f64,
 ) -> SimulationResponse {
     if !(t_stop.is_finite() && t_stop > 0.0) {
         return error_response("t_stop must be finite and > 0 s".to_string());
@@ -492,6 +503,8 @@ fn run_transient(
         ));
     }
 
+    let semiconductor_losses = compute_semiconductor_losses(spec, circuit, &res, t_stop, t_j_c);
+
     SimulationResponse {
         ok: true,
         error: None,
@@ -500,6 +513,7 @@ fn run_transient(
             node_voltages,
             element_currents,
             t_stop,
+            semiconductor_losses,
         }),
         ac: None,
         diagnostics: Some(SimulationDiagnostics {
@@ -509,6 +523,170 @@ fn run_transient(
             matrix_dim: res.matrix_dim,
         }),
     }
+}
+
+/// Evaluates conduction, switching, and reverse-recovery losses for all MOSFETs, switches, and
+/// diodes in the circuit exclusively via [`jouleon_core::circuit::losses::circuit_losses`].
+fn compute_semiconductor_losses(
+    spec: &CircuitSpec,
+    circuit: &Circuit,
+    res: &SwitchingResult,
+    t_stop: f64,
+    t_j_c: f64,
+) -> Option<SemiconductorLossOutput> {
+    let mut devices: Vec<DeviceSpec> = Vec::new();
+    let mut kinds: Vec<String> = Vec::new();
+    let mut f_sw_min: Option<f64> = None;
+
+    for comp in &spec.components {
+        match &comp.kind {
+            ComponentKind::Mosfet {
+                f_sw,
+                r_on,
+                body_v_f0,
+                e_on_ref,
+                e_off_ref,
+                ..
+            } => {
+                if *f_sw > 0.0 {
+                    f_sw_min = Some(f_sw_min.map_or(*f_sw, |cur| cur.min(*f_sw)));
+                }
+                let mosfet = MosfetParams {
+                    r_ds_on_25: *r_on,
+                    r_ds_on_tc: 0.006,
+                    e_on_ref: *e_on_ref,
+                    e_off_ref: *e_off_ref,
+                    e_on_tc: 0.003,
+                    e_off_tc: 0.002,
+                    freewheel: FreewheelData::default(),
+                    i_ref: 10.0,
+                    v_ref: 48.0,
+                };
+                let body = DiodeParams {
+                    t_j_ref: 25.0,
+                    v_f0_ref: *body_v_f0,
+                    v_f0_tc: -2e-3,
+                    r_f_ref: *r_on,
+                    r_f_tc: 0.004,
+                    e_rec_ref: 0.0,
+                    recovery: None,
+                    e_scaling: EnergyScaling::linear(10.0, 48.0, 25.0),
+                };
+                devices.push(DeviceSpec {
+                    name: comp.id.clone(),
+                    switch: Some((comp.id.clone(), SwitchModel::Mosfet(mosfet))),
+                    diode: Some((format!("{}.body", comp.id), body)),
+                    v_commutation: None,
+                    c_oss: 0.0,
+                });
+                kinds.push("MOSFET".into());
+            }
+            ComponentKind::Switch {
+                f_sw,
+                r_on,
+                e_on_ref,
+                e_off_ref,
+                ..
+            } => {
+                if *f_sw > 0.0 {
+                    f_sw_min = Some(f_sw_min.map_or(*f_sw, |cur| cur.min(*f_sw)));
+                }
+                let sw = MosfetParams {
+                    r_ds_on_25: *r_on,
+                    r_ds_on_tc: 0.006,
+                    e_on_ref: *e_on_ref,
+                    e_off_ref: *e_off_ref,
+                    e_on_tc: 0.003,
+                    e_off_tc: 0.002,
+                    freewheel: FreewheelData::default(),
+                    i_ref: 10.0,
+                    v_ref: 48.0,
+                };
+                devices.push(DeviceSpec {
+                    name: comp.id.clone(),
+                    switch: Some((comp.id.clone(), SwitchModel::Mosfet(sw))),
+                    diode: None,
+                    v_commutation: None,
+                    c_oss: 0.0,
+                });
+                kinds.push("Switch".into());
+            }
+            ComponentKind::Diode {
+                v_f0,
+                r_on,
+                e_rec_ref,
+                ..
+            } => {
+                let diode = DiodeParams {
+                    t_j_ref: 25.0,
+                    v_f0_ref: *v_f0,
+                    v_f0_tc: -2e-3,
+                    r_f_ref: *r_on,
+                    r_f_tc: 0.004,
+                    e_rec_ref: *e_rec_ref,
+                    recovery: None,
+                    e_scaling: EnergyScaling::linear(10.0, 48.0, 25.0),
+                };
+                devices.push(DeviceSpec {
+                    name: comp.id.clone(),
+                    switch: None,
+                    diode: Some((comp.id.clone(), diode)),
+                    v_commutation: None,
+                    c_oss: 0.0,
+                });
+                kinds.push("Diode".into());
+            }
+            _ => {}
+        }
+    }
+
+    if devices.is_empty() {
+        return None;
+    }
+
+    let t_j = if t_j_c.is_finite() && t_j_c > -100.0 && t_j_c < 300.0 {
+        t_j_c
+    } else {
+        25.0
+    };
+    let t_js = vec![t_j; devices.len()];
+
+    // Average over the last whole switching periods inside the steady-state second half.
+    let t_end = *res.times.last()?;
+    let t_start = if let Some(f_sw) = f_sw_min {
+        let period = 1.0 / f_sw;
+        let whole_periods = ((0.5 * t_stop) / period).floor().max(1.0);
+        let span = (whole_periods * period).min(t_end);
+        (t_end - span).max(0.0)
+    } else {
+        0.5 * t_end
+    };
+    if t_end <= t_start {
+        return None;
+    }
+
+    let cl = circuit_losses(circuit, res, (t_start, t_end), &devices, &t_js).ok()?;
+    let entries = cl
+        .devices
+        .iter()
+        .zip(kinds)
+        .map(|(d, kind)| DeviceLossEntry {
+            id: d.name.clone(),
+            kind,
+            conduction_w: d.losses.conduction,
+            switching_w: d.losses.switching,
+            total_w: d.losses.total(),
+        })
+        .collect();
+
+    Some(SemiconductorLossOutput {
+        window_s: cl.period,
+        t_j_c: t_j,
+        total_w: cl.total(),
+        p_sources_w: cl.power.p_sources,
+        p_dissipated_w: cl.power.p_dissipated,
+        devices: entries,
+    })
 }
 
 fn run_ac(

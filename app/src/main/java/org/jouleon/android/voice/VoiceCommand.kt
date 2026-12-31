@@ -74,6 +74,18 @@ sealed class VoiceCommand {
     ) : VoiceCommand()
 
     @Serializable
+    @SerialName("show_losses")
+    data object ShowLosses : VoiceCommand()
+
+    @Serializable
+    @SerialName("set_junction_temp")
+    data class SetJunctionTemp(@SerialName("t_j_c") val tJC: Double) : VoiceCommand()
+
+    @Serializable
+    @SerialName("show_help")
+    data object ShowHelp : VoiceCommand()
+
+    @Serializable
     @SerialName("undo")
     data object Undo : VoiceCommand()
 
@@ -150,6 +162,10 @@ data class NanoCommandJson(
         "switch_view" -> view?.let { VoiceCommand.SwitchView(it.lowercase()) }
             ?: VoiceCommand.Unknown(raw, "Missing view name")
 
+        "show_losses" -> VoiceCommand.ShowLosses
+        "set_junction_temp" -> value?.let { VoiceCommand.SetJunctionTemp(it) }
+            ?: VoiceCommand.Unknown(raw, "Missing temperature in °C")
+        "show_help" -> VoiceCommand.ShowHelp
         "undo" -> VoiceCommand.Undo
         "clear" -> VoiceCommand.Clear
         else -> VoiceCommand.Unknown(raw, "Unrecognized action '$action'")

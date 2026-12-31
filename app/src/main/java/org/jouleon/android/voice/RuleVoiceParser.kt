@@ -17,7 +17,22 @@ object RuleVoiceParser {
         if (text.isEmpty()) return VoiceCommand.Unknown(rawTranscript, "Empty transcript")
         val lower = text.lowercase(Locale.ROOT)
 
-        // 1. Undo / Clear / View mode
+        // 1. Help / Losses / Junction Temperature / Undo / Clear / View mode
+        if (lower.contains("hilfe") || lower.contains("befehle") || lower == "help" || lower.contains("commands")) {
+            return VoiceCommand.ShowHelp
+        }
+        if (lower.contains("verlust") || lower.contains("halbleiterverlust") || lower.contains("losses") || lower.contains("loss")) {
+            return VoiceCommand.ShowLosses
+        }
+        if (lower.contains("temperatur") || lower.contains("sperrschicht") || lower.contains("junction") ||
+            lower.contains("grad") || lower.contains("°c") || lower.contains("t_j")
+        ) {
+            val deg = Regex("""(-?\d+(?:[.,]\d+)?)\s*(?:°c|grad|c\b)?""")
+                .find(lower)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+            if (deg != null) {
+                return VoiceCommand.SetJunctionTemp(deg.coerceIn(-40.0, 200.0))
+            }
+        }
         if (lower.contains("rückgängig") || lower.contains("zurück") || lower == "undo") {
             return VoiceCommand.Undo
         }

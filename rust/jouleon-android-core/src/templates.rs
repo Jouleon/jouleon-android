@@ -295,12 +295,15 @@ fn build_buck_converter(
             },
             ComponentSpec {
                 id: "Q1".into(),
-                kind: ComponentKind::Switch {
+                kind: ComponentKind::Mosfet {
                     f_sw,
                     duty,
-                    r_on: 0.05,
+                    r_on: 0.035,
                     r_off: 1e6,
+                    body_v_f0: 0.7,
                     complementary: false,
+                    e_on_ref: 15e-6,
+                    e_off_ref: 10e-6,
                 },
                 node_a: "IN".into(),
                 node_b: "SW".into(),
@@ -313,6 +316,7 @@ fn build_buck_converter(
                     v_f0: 0.5,
                     r_on: 0.05,
                     r_off: 1e6,
+                    e_rec_ref: 4e-6,
                 },
                 node_a: "GND".into(),
                 node_b: "SW".into(),
@@ -381,6 +385,7 @@ fn build_half_wave_rectifier(f_opt: Option<f64>) -> TemplateResponse {
                     v_f0: 0.7,
                     r_on: 0.1,
                     r_off: 1e6,
+                    e_rec_ref: 2e-6,
                 },
                 node_a: "IN".into(),
                 node_b: "OUT".into(),

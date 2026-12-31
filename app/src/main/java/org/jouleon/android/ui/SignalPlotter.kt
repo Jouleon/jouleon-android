@@ -57,13 +57,17 @@ import org.jouleon.android.ui.theme.CyberPalette
 import kotlin.math.abs
 import kotlin.math.log10
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Icon
+import org.jouleon.android.bridge.SemiconductorLossOutput
 
 /**
- * Futuristic oscilloscope and Bode signal plotter displaying results computed by `jouleon-core`.
+ * Futuristic oscilloscope, Bode plotter, and semiconductor loss breakdown backed by `jouleon-core`.
  */
 @Composable
 fun SignalPlotter(
@@ -72,14 +76,20 @@ fun SignalPlotter(
     onToggleTrace: (String) -> Unit,
     isPlotFullscreen: Boolean = false,
     onTogglePlotFullscreen: (() -> Unit)? = null,
+    showLossesPanel: Boolean = false,
+    onToggleLossesPanel: (() -> Unit)? = null,
+    junctionTempC: Double = 25.0,
+    onSelectJunctionTemp: ((Double) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val losses = simulation?.transient?.semiconductorLosses
+
     Column(
         modifier = modifier
             .background(CyberPalette.PanelSurface)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        if (onTogglePlotFullscreen != null) {
+        if (onTogglePlotFullscreen != null || losses != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -88,35 +98,78 @@ fun SignalPlotter(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = if (isPlotFullscreen) "PLOT // FULLSCREEN" else "PLOT // SIGNAL",
+                    text = when {
+                        showLossesPanel && losses != null -> "HALBLEITERVERLUSTE // JOULEON-CORE"
+                        isPlotFullscreen -> "PLOT // FULLSCREEN"
+                        else -> "PLOT // SIGNAL"
+                    },
                     color = CyberPalette.NeonCyan,
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 10.sp,
                 )
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (isPlotFullscreen) CyberPalette.NeonCyan else CyberPalette.PanelElevated,
-                        )
-                        .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                        .clickable(onClick = onTogglePlotFullscreen)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = if (isPlotFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
-                        contentDescription = if (isPlotFullscreen) "Exit plot fullscreen" else "Show plot only",
-                        tint = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = if (isPlotFullscreen) "SPLIT" else "NUR PLOT",
-                        color = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 10.sp,
-                    )
+                    if (losses != null && onToggleLossesPanel != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (showLossesPanel) CyberPalette.NeonMagenta else CyberPalette.PanelElevated,
+                                )
+                                .border(
+                                    1.dp,
+                                    CyberPalette.NeonMagenta.copy(alpha = 0.75f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .clickable(onClick = onToggleLossesPanel)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "Semiconductor losses",
+                                tint = if (showLossesPanel) CyberPalette.VoidBg else CyberPalette.NeonMagenta,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "VERLUSTE ${SiFormat.format(losses.totalW, "W", 2)}",
+                                color = if (showLossesPanel) CyberPalette.VoidBg else CyberPalette.NeonMagenta,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+
+                    if (onTogglePlotFullscreen != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isPlotFullscreen) CyberPalette.NeonCyan else CyberPalette.PanelElevated,
+                                )
+                                .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                                .clickable(onClick = onTogglePlotFullscreen)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isPlotFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
+                                contentDescription = if (isPlotFullscreen) "Exit plot fullscreen" else "Show plot only",
+                                tint = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = if (isPlotFullscreen) "SPLIT" else "NUR PLOT",
+                                color = if (isPlotFullscreen) CyberPalette.VoidBg else CyberPalette.NeonCyan,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -126,6 +179,17 @@ fun SignalPlotter(
                 message = "SOLVER ERROR: ${simulation.error ?: "unknown"}",
                 isError = true,
             )
+            showLossesPanel -> {
+                if (losses != null) {
+                    SemiconductorLossBoard(
+                        losses = losses,
+                        selectedTj = junctionTempC,
+                        onSelectTj = onSelectJunctionTemp,
+                    )
+                } else {
+                    EmptyPlotPlaceholder("KEINE HALBLEITER (MOSFET / SCHALTER / DIODE) IN DER SCHALTUNG.\nSAGE Z. B. „BUCK 24V AUF 12V“ ODER „GLEICHRICHTER“.")
+                }
+            }
             simulation.transient != null -> TransientOscilloscope(
                 output = simulation.transient,
                 enabledTraces = enabledTraces,
@@ -142,6 +206,172 @@ fun SignalPlotter(
             simulation.dc != null -> DcTelemetryBoard(output = simulation.dc)
             else -> EmptyPlotPlaceholder("NO WAVEFORM DATA")
         }
+    }
+}
+
+@Composable
+private fun SemiconductorLossBoard(
+    losses: SemiconductorLossOutput,
+    selectedTj: Double,
+    onSelectTj: ((Double) -> Unit)?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(10.dp))
+            .background(CyberPalette.VoidBg)
+            .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp))
+            .verticalScroll(rememberScrollState())
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Summary strip + T_j quick selector
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TelemetryMini("P_SEMI", SiFormat.format(losses.totalW, "W", 2))
+                TelemetryMini("P_IN", SiFormat.format(losses.pSourcesW, "W", 2))
+                TelemetryMini("T_J", "${losses.tJC.toInt()} °C")
+            }
+            if (onSelectTj != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(25.0, 75.0, 100.0, 125.0).forEach { tj ->
+                        val active = abs(selectedTj - tj) < 1.0
+                        Text(
+                            text = "${tj.toInt()}°",
+                            color = if (active) CyberPalette.VoidBg else CyberPalette.TextSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (active) CyberPalette.NeonCyan else CyberPalette.PanelElevated)
+                                .border(
+                                    1.dp,
+                                    if (active) CyberPalette.NeonCyan else CyberPalette.BorderGlow,
+                                    RoundedCornerShape(6.dp),
+                                )
+                                .clickable { onSelectTj(tj) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Legend
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LossLegendDot("Leitung (P_cond)", CyberPalette.NeonCyan)
+            LossLegendDot("Schalt / Recovery (P_sw)", CyberPalette.NeonMagenta)
+        }
+
+        val maxDev = (losses.devices.maxOfOrNull { it.totalW } ?: 1.0).coerceAtLeast(1e-6)
+        losses.devices.forEach { dev ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CyberPalette.PanelElevated)
+                    .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${dev.id} · ${dev.kind}",
+                        color = CyberPalette.TextPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
+                    )
+                    Text(
+                        text = "Σ ${SiFormat.format(dev.totalW, "W", 2)}",
+                        color = CyberPalette.NeonCyan,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
+                    )
+                }
+
+                // Stacked proportional bar (conduction + switching)
+                val condFrac = (dev.conductionW / maxDev).toFloat().coerceIn(0f, 1f)
+                val swFrac = (dev.switchingW / maxDev).toFloat().coerceIn(0f, 1f - condFrac)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(CyberPalette.VoidBg),
+                ) {
+                    if (condFrac > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(condFrac)
+                                .height(8.dp)
+                                .background(CyberPalette.NeonCyan),
+                        )
+                    }
+                    if (swFrac > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(swFrac)
+                                .height(8.dp)
+                                .background(CyberPalette.NeonMagenta),
+                        )
+                    }
+                    val rem = (1f - condFrac - swFrac).coerceAtLeast(0f)
+                    if (rem > 0.005f) {
+                        Spacer(Modifier.weight(rem))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Leitung: ${SiFormat.format(dev.conductionW, "W", 2)}",
+                        color = CyberPalette.TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 10.sp,
+                    )
+                    Text(
+                        text = "Schalt: ${SiFormat.format(dev.switchingW, "W", 2)}",
+                        color = CyberPalette.TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LossLegendDot(label: String, color: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = label,
+            color = CyberPalette.TextSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 10.sp,
+        )
     }
 }
 

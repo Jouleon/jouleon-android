@@ -107,6 +107,10 @@ class MainActivity : ComponentActivity() {
                     onProbeSelected = { target -> viewModel.onProbeSelected(target) },
                     onToggleTrace = { label -> viewModel.onToggleTrace(label) },
                     onViewportChange = { mode -> viewModel.onViewportToggle(mode) },
+                    onToggleLossesPanel = { viewModel.onToggleLossesPanel() },
+                    onSelectJunctionTemp = { tj -> viewModel.onSelectJunctionTemp(tj) },
+                    onOpenHelp = { viewModel.onShowHelp(true) },
+                    onDismissHelp = { viewModel.onShowHelp(false) },
                     onDismissPhotoDialog = { viewModel.dismissPhotoDialog() },
                 )
             }

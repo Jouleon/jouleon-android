@@ -75,4 +75,28 @@ class JouleonJniIntegrationTest {
         assertNotNull(bode.fMinus3DbHz)
         assertEquals(1_000.0, bode.fMinus3DbHz!!, 25.0)
     }
+
+    @Test
+    fun buckSemiconductorLossesRoundTripOverJni() {
+        val tpl = JouleonNative.buildTemplate(
+            TemplateRequest("buck_converter", paramA = 24.0, paramB = 12.0, fSw = 50_000.0),
+        )
+        val circuit = requireNotNull(tpl.circuit)
+
+        val sim25 = JouleonNative.simulate(
+            SimulationRequest(circuit, AnalysisKind.Transient(tStop = 2e-3, tJC = 25.0)),
+        )
+        assertTrue(sim25.ok)
+        val losses25 = requireNotNull(sim25.transient?.semiconductorLosses)
+        assertEquals(2, losses25.devices.size)
+        val q1At25 = losses25.devices.first { it.id == "Q1" }
+        assertTrue("Q1 total loss must be positive", q1At25.totalW > 0.0)
+        assertTrue("Q1 switching loss must be positive", q1At25.switchingW > 0.0)
+
+        val sim125 = JouleonNative.simulate(
+            SimulationRequest(circuit, AnalysisKind.Transient(tStop = 2e-3, tJC = 125.0)),
+        )
+        val q1At125 = sim125.transient!!.semiconductorLosses!!.devices.first { it.id == "Q1" }
+        assertTrue("Q1 conduction loss rises at 125C", q1At125.conductionW > q1At25.conductionW)
+    }
 }

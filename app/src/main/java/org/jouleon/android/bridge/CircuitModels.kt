@@ -51,6 +51,7 @@ sealed class ComponentKind {
         @SerialName("v_f0") val vF0: Double = 0.7,
         @SerialName("r_on") val rOn: Double = 0.05,
         @SerialName("r_off") val rOff: Double = 1e6,
+        @SerialName("e_rec_ref") val eRecRef: Double = 5e-6,
     ) : ComponentKind()
 
     @Serializable
@@ -61,6 +62,8 @@ sealed class ComponentKind {
         @SerialName("r_on") val rOn: Double = 0.05,
         @SerialName("r_off") val rOff: Double = 1e6,
         val complementary: Boolean = false,
+        @SerialName("e_on_ref") val eOnRef: Double = 15e-6,
+        @SerialName("e_off_ref") val eOffRef: Double = 10e-6,
     ) : ComponentKind()
 
     @Serializable
@@ -72,6 +75,8 @@ sealed class ComponentKind {
         @SerialName("r_off") val rOff: Double = 1e6,
         @SerialName("body_v_f0") val bodyVF0: Double = 0.7,
         val complementary: Boolean = false,
+        @SerialName("e_on_ref") val eOnRef: Double = 15e-6,
+        @SerialName("e_off_ref") val eOffRef: Double = 10e-6,
     ) : ComponentKind()
 
     @Serializable
@@ -131,6 +136,7 @@ sealed class AnalysisKind {
         @SerialName("t_stop") val tStop: Double,
         @SerialName("max_points") val maxPoints: Int = 600,
         @SerialName("use_dc_initial") val useDcInitial: Boolean = false,
+        @SerialName("t_j_c") val tJC: Double = 25.0,
     ) : AnalysisKind()
 
     @Serializable
@@ -171,6 +177,26 @@ data class TransientOutput(
     @SerialName("node_voltages") val nodeVoltages: List<SignalSeries>,
     @SerialName("element_currents") val elementCurrents: List<SignalSeries>,
     @SerialName("t_stop") val tStop: Double,
+    @SerialName("semiconductor_losses") val semiconductorLosses: SemiconductorLossOutput? = null,
+)
+
+@Serializable
+data class SemiconductorLossOutput(
+    @SerialName("window_s") val windowS: Double,
+    @SerialName("t_j_c") val tJC: Double,
+    @SerialName("total_w") val totalW: Double,
+    @SerialName("p_sources_w") val pSourcesW: Double,
+    @SerialName("p_dissipated_w") val pDissipatedW: Double,
+    val devices: List<DeviceLossEntry>,
+)
+
+@Serializable
+data class DeviceLossEntry(
+    val id: String,
+    val kind: String,
+    @SerialName("conduction_w") val conductionW: Double,
+    @SerialName("switching_w") val switchingW: Double,
+    @SerialName("total_w") val totalW: Double,
 )
 
 @Serializable
