@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,12 +44,14 @@ import org.jouleon.android.voice.SpeechUiState
  * - Official Jouleon-S logo + Jouleon slate-navy / amber-gold / ivory palette
  * - Portrait SPLIT: Schematic (top) + Signal Plotter / Losses (bottom)
  * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact command bar
- * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Text + Voice + Gemini Nano
+ * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Floating Text Popover + Voice + Gemini Nano
  */
 @Composable
 fun MainScreen(
     uiState: CockpitUiState,
     speechState: SpeechUiState,
+    onOpenCommandPopover: (prefillLast: Boolean) -> Unit,
+    onDismissCommandPopover: () -> Unit,
     onCommandInputChange: (String) -> Unit,
     onSubmitCommand: () -> Unit,
     onEditLastTranscript: () -> Unit,
@@ -81,8 +82,7 @@ fun MainScreen(
             .fillMaxSize()
             .background(CyberPalette.VoidBg)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
+            .navigationBarsPadding(),
     ) {
         val isLandscape = maxWidth > maxHeight
 
@@ -251,7 +251,7 @@ fun MainScreen(
                 }
             }
 
-            // Hybrid Voice + Text bottom HUD (compact single row in landscape)
+            // Slim bottom HUD (keyboard button opens floating popover without shrinking viewports)
             VoiceHudOverlay(
                 isListening = speechState.isListening,
                 isProcessing = uiState.isProcessingVoice,
@@ -259,19 +259,27 @@ fun MainScreen(
                 transcript = speechState.partialTranscript,
                 feedbackMessage = speechState.errorMessage ?: uiState.feedbackMessage,
                 nanoStatus = uiState.nanoStatus,
-                commandInput = uiState.commandInput,
                 lastTranscript = uiState.lastTranscript,
-                probedTarget = uiState.probedTarget,
                 compact = isLandscape,
-                onCommandInputChange = onCommandInputChange,
-                onSubmitCommand = onSubmitCommand,
-                onEditLastTranscript = onEditLastTranscript,
+                onOpenCommandPopover = onOpenCommandPopover,
                 onVoiceOrbClick = onVoiceOrbClick,
                 onPhotoImportClick = onPhotoImportClick,
                 onUndoClick = onUndoClick,
                 onQuickVoicePhrase = onQuickVoicePhrase,
             )
         }
+    }
+
+    if (uiState.showCommandPopover) {
+        CommandPopoverDialog(
+            commandInput = uiState.commandInput,
+            lastTranscript = uiState.lastTranscript,
+            probedTarget = uiState.probedTarget,
+            onCommandInputChange = onCommandInputChange,
+            onSubmit = onSubmitCommand,
+            onUseLastTranscript = onEditLastTranscript,
+            onDismiss = onDismissCommandPopover,
+        )
     }
 
     uiState.editingComponent?.let { comp ->

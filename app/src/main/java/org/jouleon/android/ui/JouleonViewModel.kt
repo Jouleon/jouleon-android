@@ -58,10 +58,11 @@ data class CockpitUiState(
     val editingComponent: ComponentSpec? = null,
     val showLossesPanel: Boolean = false,
     val showHelpDialog: Boolean = false,
+    val showCommandPopover: Boolean = false,
     val junctionTempC: Double = 25.0,
     val commandInput: String = "",
     val lastTranscript: String = "",
-    val feedbackMessage: String = "Befehl tippen/sprechen, ZEICHNEN antippen oder ? für Hilfe",
+    val feedbackMessage: String = "Befehl sprechen, Tastatur-Popover oder ZEICHNEN antippen",
     val isProcessingVoice: Boolean = false,
     val isSimulating: Boolean = false,
     val nanoStatus: NanoStatus = NanoStatus.CHECKING,
@@ -158,6 +159,19 @@ class JouleonViewModel : ViewModel() {
         }
     }
 
+    fun onOpenCommandPopover(prefillLast: Boolean = false) {
+        _uiState.update { st ->
+            st.copy(
+                showCommandPopover = true,
+                commandInput = if (prefillLast && st.lastTranscript.isNotBlank()) st.lastTranscript else st.commandInput,
+            )
+        }
+    }
+
+    fun onDismissCommandPopover() {
+        _uiState.update { it.copy(showCommandPopover = false) }
+    }
+
     fun onCommandInputChange(text: String) {
         _uiState.update { it.copy(commandInput = text) }
     }
@@ -165,6 +179,7 @@ class JouleonViewModel : ViewModel() {
     fun onSubmitCommandInput() {
         val text = _uiState.value.commandInput.trim()
         if (text.isEmpty()) return
+        _uiState.update { it.copy(showCommandPopover = false) }
         onTranscriptReceived(text)
     }
 
