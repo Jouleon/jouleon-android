@@ -73,6 +73,11 @@ class RuleVoiceParserTest {
         assertEquals("4.7 kΩ", SiFormat.format(4_700.0, "Ω"))
         assertEquals("100 µF", SiFormat.format(100e-6, "F"))
         assertEquals("10 ms", SiFormat.format(0.01, "s"))
+        // Only zeros after the decimal point go: a 100 kHz switch was labelled "1 kHz".
+        assertEquals("100 kHz", SiFormat.format(100e3, "Hz", 0))
+        assertEquals("50 Hz", SiFormat.format(50.0, "Hz", 0))
+        assertEquals("0 V", SiFormat.format(0.0, "V", 0))
+        assertEquals("20 °C", SiFormat.formatTempC(20.0))
     }
 
     @Test

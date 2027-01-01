@@ -23,19 +23,19 @@ object SiFormat {
             mag >= 1e-12 -> (value * 1e12) to "p"
             else -> value to ""
         }
-        val pattern = "%.${decimals}f"
-        val formatted = String.format(Locale.US, pattern, scaled)
-            .trimEnd('0')
-            .trimEnd('.')
-        return "$formatted $prefix$unit"
+        return "${trimmed(scaled, decimals)} $prefix$unit"
+    }
+
+    /** [value] without trailing zeros after the decimal point: 50, not 50.0 and not 5. */
+    private fun trimmed(value: Double, decimals: Int): String {
+        val text = String.format(Locale.US, "%.${decimals}f", value)
+        val short = if ('.' in text) text.trimEnd('0').trimEnd('.') else text
+        return if (short == "-0") "0" else short
     }
 
     fun formatTempC(valueC: Double): String {
         if (!valueC.isFinite()) return "— °C"
-        val rounded = String.format(Locale.US, "%.1f", valueC)
-            .trimEnd('0')
-            .trimEnd('.')
-        return "$rounded °C"
+        return "${trimmed(valueC, 1)} °C"
     }
 
     fun formatComponentValue(kind: ComponentKind): String = when (kind) {
