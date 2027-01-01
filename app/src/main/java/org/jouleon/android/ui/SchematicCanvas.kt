@@ -12,9 +12,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material3.Icon
@@ -38,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +60,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,22 +75,25 @@ import org.jouleon.android.layout.GridPoint
 import org.jouleon.android.layout.Orientation
 import org.jouleon.android.layout.PlacedComponent
 import org.jouleon.android.layout.SchematicLayout
+import org.jouleon.android.layout.SchematicScene
 import org.jouleon.android.layout.TouchSchematicEngine
 import org.jouleon.android.layout.WireSegment
 import org.jouleon.android.ui.FuturisticSymbols.drawComponentSymbol
 import org.jouleon.android.ui.FuturisticSymbols.drawRoundedGround
 import org.jouleon.android.ui.theme.CyberPalette
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
 /**
  * Interactive holographic schematic viewer & finger-touch CAD editor.
  *
- * - **View mode**: pinch/pan navigation, live photon flow, telemetry voltage/temperature badges,
- *   and tap-to-probe selection.
- * - **Draw mode (`ZEICHNEN`)**: 1-finger drag or tap to place any electrical/thermal/control
- *   component on a crisp magnetic snap grid, drag `DRAHT` to connect/merge nets, tap `GND` to
- *   ground pins, or tap components with `WERT` to edit values & nets.
+ * - **View mode**: 2-finger pinch-zoom & 1/2-finger pan, live photon flow, telemetry voltage/temperature
+ *   badges, and tap-to-probe selection.
+ * - **Draw mode (`ZEICHNEN`)**: 2-finger pinch-zoom & pan ALWAYS active in every tool; in `WERT`/`MOVE`,
+ *   1-finger drag on a component moves it on the snap grid with live wire rubber-banding (and magnetic
+ *   pin auto-connect), drag on empty space pans, and tap edits values & nets; 1-finger drag/tap places
+ *   components or draws `DRAHT` wires.
  */
 @Composable
 fun SchematicCanvas(
@@ -104,19 +112,28 @@ fun SchematicCanvas(
     onSelectDrawTool: (DrawTool) -> Unit = {},
     onDrawGestureFinished: (GridPoint, GridPoint) -> Unit = { _, _ -> },
     onDrawTap: (GridPoint, String?) -> Unit = { _, _ -> },
+    onMoveComponent: (String, GridPoint) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val scene = remember(circuit, customPlacements, customWires) {
         SchematicLayout.layout(circuit, customPlacements, customWires)
     }
 
-    var userScale by remember(circuit.name, isDrawMode) { mutableFloatStateOf(1f) }
-    var userPan by remember(circuit.name, isDrawMode) { mutableStateOf(Offset.Zero) }
+    // Preserve zoom & pan across draw-mode toggles; only reset when switching to another schematic.
+    var userScale by remember(circuit.name) { mutableFloatStateOf(1f) }
+    var userPan by remember(circuit.name) { mutableStateOf(Offset.Zero) }
     var canvasSize by remember { mutableStateOf(Size.Zero) }
 
-    // Live finger drag preview points in scene coordinates while drawing.
+    // Live finger drag preview points in scene coordinates while drawing or moving a component.
     var dragStartScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
     var dragCurrentScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
+    var movingCompId by remember(isDrawMode, selectedTool) { mutableStateOf<String?>(null) }
+    var moveDeltaScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
+
+    val currentOnProbeSelected by rememberUpdatedState(onProbeSelected)
+    val currentOnDrawGestureFinished by rememberUpdatedState(onDrawGestureFinished)
+    val currentOnDrawTap by rememberUpdatedState(onDrawTap)
+    val currentOnMoveComponent by rememberUpdatedState(onMoveComponent)
 
     val infiniteTransition = rememberInfiniteTransition(label = "photonFlow")
     val flowPhase by infiniteTransition.animateFloat(
@@ -176,80 +193,157 @@ fun SchematicCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(scene, isDrawMode, selectedTool, userScale, userPan, canvasSize) {
-                    if (!isDrawMode) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            userScale = (userScale * zoom).coerceIn(0.6f, 3.0f)
-                            userPan += pan
-                        }
-                    } else if (selectedTool == DrawTool.WIRE || selectedTool.isComponent) {
-                        detectDragGestures(
-                            onDragStart = { startOffset ->
-                                if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@detectDragGestures
-                                val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
-                                val scenePt = fit.toScene(startOffset)
-                                dragStartScene = scenePt
-                                dragCurrentScene = scenePt
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@detectDragGestures
-                                val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
-                                dragCurrentScene = fit.toScene(change.position)
-                            },
-                            onDragCancel = {
-                                dragStartScene = null
-                                dragCurrentScene = null
-                            },
-                            onDragEnd = {
-                                val s = dragStartScene
-                                val e = dragCurrentScene
-                                dragStartScene = null
-                                dragCurrentScene = null
-                                if (s != null && e != null) {
-                                    onDrawGestureFinished(s, e)
+                .pointerInput(scene, circuit.name, isDrawMode, selectedTool, canvasSize) {
+                    // A change of the circuit (e.g. by voice) ends a gesture half-way: drop its preview.
+                    movingCompId = null
+                    moveDeltaScene = null
+                    dragStartScene = null
+                    dragCurrentScene = null
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@awaitEachGesture
+
+                        val touchSlop = viewConfiguration.touchSlop
+                        val startFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+                        val downPos = down.position
+                        val downScene = startFit.toScene(downPos)
+                        val hitCompAtDown = findHitComponent(downPos, scene, startFit, minDistPx = 24.dp.toPx())
+
+                        var isMultiTouch = false
+                        var isCancelled = false
+                        var movedPastSlop = false
+                        var activeMoveId: String? = null
+                        var activeMoveDelta: GridPoint? = null
+                        var activeDragStart: GridPoint? = null
+                        var activeDragCurrent: GridPoint? = null
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) {
+                                // The system took the gesture over (e.g. back swipe from the edge): change nothing.
+                                isCancelled = event.changes.any { it.isConsumed }
+                                break
+                            }
+
+                            if (pressed.size >= 2) {
+                                // 2-finger pinch-zoom & pan ALWAYS active (View mode AND every Editor tool)
+                                if (!isMultiTouch) {
+                                    isMultiTouch = true
+                                    activeMoveId = null
+                                    activeMoveDelta = null
+                                    activeDragStart = null
+                                    activeDragCurrent = null
+                                    movingCompId = null
+                                    moveDeltaScene = null
+                                    dragStartScene = null
+                                    dragCurrentScene = null
                                 }
-                            },
-                        )
-                    }
-                }
-                .pointerInput(scene, isDrawMode, selectedTool, userScale, userPan, canvasSize) {
-                    detectTapGestures { tap ->
-                        if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@detectTapGestures
-                        val fit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
-
-                        val hitComp = scene.components.minByOrNull { comp ->
-                            val cPt = fit.toScreen(comp.center)
-                            hypot(cPt.x - tap.x, cPt.y - tap.y)
-                        }?.takeIf { comp ->
-                            val cPt = fit.toScreen(comp.center)
-                            hypot(cPt.x - tap.x, cPt.y - tap.y) < 68f
-                        }
-
-                        if (isDrawMode) {
-                            val scenePt = fit.toScene(tap)
-                            onDrawTap(scenePt, hitComp?.spec?.id)
-                            return@detectTapGestures
-                        }
-
-                        val hitNet = scene.badges
-                            .filterNot { it.isGround }
-                            .minByOrNull { badge ->
-                                val screenPt = fit.toScreen(badge.position)
-                                hypot(screenPt.x - tap.x, screenPt.y - tap.y)
+                                val zoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                if (centroid != Offset.Unspecified && (zoom != 1f || pan != Offset.Zero)) {
+                                    val oldFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+                                    val anchorScene = oldFit.toScene(centroid)
+                                    val nextScale = (userScale * zoom).coerceIn(0.5f, 3.5f)
+                                    val baseFit = computeFitTransform(canvasSize, scene.width, scene.height, nextScale, Offset.Zero, topReserve)
+                                    val unpanned = baseFit.toScreen(anchorScene)
+                                    userScale = nextScale
+                                    userPan = (centroid + pan) - unpanned
+                                }
+                                event.changes.forEach { it.consume() }
+                            } else if (!isMultiTouch) {
+                                val change = pressed.first()
+                                val distFromDown = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
+                                if (!movedPastSlop && distFromDown > touchSlop) {
+                                    movedPastSlop = true
+                                }
+                                if (movedPastSlop) {
+                                    val posDelta = change.positionChange()
+                                    if (!isDrawMode) {
+                                        userPan += posDelta
+                                        change.consume()
+                                    } else if (selectedTool == DrawTool.SELECT) {
+                                        if (hitCompAtDown != null) {
+                                            val curFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+                                            val curScene = curFit.toScene(change.position)
+                                            val delta = GridPoint(curScene.x - downScene.x, curScene.y - downScene.y)
+                                            activeMoveId = hitCompAtDown.spec.id
+                                            activeMoveDelta = delta
+                                            movingCompId = activeMoveId
+                                            moveDeltaScene = delta
+                                            change.consume()
+                                        } else {
+                                            userPan += posDelta
+                                            change.consume()
+                                        }
+                                    } else if (selectedTool == DrawTool.WIRE || selectedTool.isComponent) {
+                                        val curFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+                                        val curScene = curFit.toScene(change.position)
+                                        activeDragStart = downScene
+                                        activeDragCurrent = curScene
+                                        dragStartScene = downScene
+                                        dragCurrentScene = curScene
+                                        change.consume()
+                                    } else {
+                                        // GND / DELETE: dragging pans the canvas smoothly
+                                        userPan += posDelta
+                                        change.consume()
+                                    }
+                                }
+                            } else {
+                                // Smooth transition when lifting one finger of a pinch before the other
+                                val change = pressed.first()
+                                val posDelta = change.positionChange()
+                                if (posDelta != Offset.Zero) {
+                                    userPan += posDelta
+                                    change.consume()
+                                }
                             }
-                        if (hitNet != null) {
-                            val d = hypot(
-                                fit.toScreen(hitNet.position).x - tap.x,
-                                fit.toScreen(hitNet.position).y - tap.y,
-                            )
-                            if (d < 56f) {
-                                onProbeSelected(hitNet.net.removePrefix("TH:").removePrefix("CTRL:"))
-                                return@detectTapGestures
-                            }
                         }
-                        if (hitComp != null) {
-                            onProbeSelected(hitComp.spec.id)
+
+                        val finishedMoveId = activeMoveId
+                        val finishedMoveDelta = activeMoveDelta
+                        val finishedDragStart = activeDragStart
+                        val finishedDragEnd = activeDragCurrent
+                        movingCompId = null
+                        moveDeltaScene = null
+                        dragStartScene = null
+                        dragCurrentScene = null
+
+                        if (isMultiTouch || isCancelled) {
+                            return@awaitEachGesture
+                        }
+
+                        if (!movedPastSlop) {
+                            if (isDrawMode) {
+                                currentOnDrawTap(downScene, hitCompAtDown?.spec?.id)
+                            } else {
+                                val tapFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
+                                val hitNet = scene.badges
+                                    .filterNot { it.isGround }
+                                    .minByOrNull { badge ->
+                                        val screenPt = tapFit.toScreen(badge.position)
+                                        hypot(screenPt.x - downPos.x, screenPt.y - downPos.y)
+                                    }
+                                if (hitNet != null) {
+                                    val d = hypot(
+                                        tapFit.toScreen(hitNet.position).x - downPos.x,
+                                        tapFit.toScreen(hitNet.position).y - downPos.y,
+                                    )
+                                    if (d < 56f) {
+                                        currentOnProbeSelected(hitNet.net.removePrefix("TH:").removePrefix("CTRL:"))
+                                        return@awaitEachGesture
+                                    }
+                                }
+                                if (hitCompAtDown != null) {
+                                    currentOnProbeSelected(hitCompAtDown.spec.id)
+                                }
+                            }
+                        } else if (finishedMoveId != null && finishedMoveDelta != null) {
+                            currentOnMoveComponent(finishedMoveId, finishedMoveDelta)
+                        } else if (finishedDragStart != null && finishedDragEnd != null) {
+                            currentOnDrawGestureFinished(finishedDragStart, finishedDragEnd)
                         }
                     }
                 },
@@ -300,6 +394,7 @@ fun SchematicCanvas(
                 // 3. Components with rounded futuristic neon symbols
                 for (comp in scene.components) {
                     val isProbed = probedTarget != null && probedTarget.equals(comp.spec.id, ignoreCase = true)
+                    val isBeingMoved = isDrawMode && movingCompId == comp.spec.id
                     drawPlacedComponent(
                         comp = comp,
                         fit = fit,
@@ -309,9 +404,10 @@ fun SchematicCanvas(
                         junctionTempC = deviceJunctionTempsC[comp.spec.id],
                         labelPaint = labelPaint,
                         valuePaint = valuePaint,
+                        dimmed = isBeingMoved,
                     )
                     // Highlight magnetic pin targets in Draw mode
-                    if (isDrawMode) {
+                    if (isDrawMode && !isBeingMoved) {
                         for (pin in listOf(comp.pinA, comp.pinB)) {
                             val sp = fit.toScreen(pin)
                             drawCircle(
@@ -400,12 +496,81 @@ fun SchematicCanvas(
                 }
             }
 
-            // 5. Live rubber-band preview under the user's finger while dragging
+            // 5a. Live rubber-band preview while dragging an existing component to move it
+            val activeMoveId = movingCompId
+            val activeDelta = moveDeltaScene
+            if (isDrawMode && activeMoveId != null && activeDelta != null) {
+                val movingComp = scene.components.find { it.spec.id == activeMoveId }
+                if (movingComp != null) {
+                    val target = TouchSchematicEngine.movedPlacement(scene, activeMoveId, activeDelta)
+                        ?: CustomPinPlacement(movingComp.pinA, movingComp.pinB)
+                    val newA = target.pinA
+                    val newB = target.pinB
+                    val sA = fit.toScreen(newA)
+                    val sB = fit.toScreen(newB)
+
+                    // Preview of the wires that the move adds or changes, from the same rule as the move itself
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f))
+                    val drawn = scene.wires.map { CustomWire(it.net, it.start, it.end) }.toSet()
+                    for (w in TouchSchematicEngine.rerouteWires(scene, activeMoveId, target)) {
+                        if (w in drawn) continue
+                        drawLine(
+                            color = CyberPalette.PlasmaAmber.copy(alpha = 0.85f),
+                            start = fit.toScreen(w.start),
+                            end = fit.toScreen(w.end),
+                            strokeWidth = 2.6f,
+                            cap = StrokeCap.Round,
+                            pathEffect = dashEffect,
+                        )
+                    }
+
+                    val moveAccent = when {
+                        movingComp.spec.kind.isControl() -> CyberPalette.MatrixEmerald
+                        movingComp.spec.kind.isThermal() -> CyberPalette.NeonMagenta
+                        else -> CyberPalette.NeonCyan
+                    }
+                    drawComponentSymbol(
+                        kind = movingComp.spec.kind,
+                        pinA = sA,
+                        pinB = sB,
+                        scale = fit.scale,
+                        accent = moveAccent,
+                        isProbed = true,
+                        pulsePhase = pulsePhase,
+                    )
+
+                    // Magnetic auto-connect halo when a moved pin lands onto another component's pin
+                    for ((isPinA, pinGrid, pinScreen) in listOf(Triple(true, newA, sA), Triple(false, newB, sB))) {
+                        val willMerge = TouchSchematicEngine.mergeTarget(
+                            scene, activeMoveId, isPinA, pinGrid, TouchSchematicEngine.TOUCH_RADIUS,
+                        ) != null
+                        val ringColor = if (willMerge) CyberPalette.MatrixEmerald else moveAccent
+                        drawCircle(
+                            color = ringColor.copy(alpha = if (willMerge) 0.32f else 0.16f),
+                            radius = if (willMerge) 15f else 9f,
+                            center = pinScreen,
+                        )
+                        drawCircle(
+                            color = ringColor,
+                            radius = if (willMerge) 9.5f else 6.5f,
+                            center = pinScreen,
+                            style = Stroke(width = if (willMerge) 2.5f else 1.8f),
+                        )
+                    }
+                }
+            }
+
+            // 5b. Live rubber-band preview under the user's finger while drawing a wire or new component
             val startSc = dragStartScene
             val endSc = dragCurrentScene
             if (isDrawMode && startSc != null && endSc != null) {
-                val snapA = TouchSchematicEngine.findNearestPin(startSc, scene, radius = 34f)
-                val snapB = TouchSchematicEngine.findNearestPin(endSc, scene, radius = 34f)
+                val snapRadius = if (selectedTool == DrawTool.WIRE) {
+                    TouchSchematicEngine.WIRE_SNAP_RADIUS
+                } else {
+                    TouchSchematicEngine.SNAP_RADIUS
+                }
+                val snapA = TouchSchematicEngine.findNearestPin(startSc, scene, radius = snapRadius)
+                val snapB = TouchSchematicEngine.findNearestPin(endSc, scene, radius = snapRadius)
                 if (selectedTool == DrawTool.WIRE) {
                     val p1 = fit.toScreen(snapA?.first ?: TouchSchematicEngine.snapToGrid(startSc))
                     val p2 = fit.toScreen(snapB?.first ?: TouchSchematicEngine.snapToGrid(endSc))
@@ -425,12 +590,18 @@ fun SchematicCanvas(
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)),
                         ),
                     )
-                    drawCircle(CyberPalette.NeonCyan, radius = 7f, center = p1, style = Stroke(width = 2f))
-                    drawCircle(CyberPalette.NeonCyan, radius = 7f, center = p2, style = Stroke(width = 2f))
+                    val c1 = if (snapA != null) CyberPalette.MatrixEmerald else CyberPalette.NeonCyan
+                    val c2 = if (snapB != null) CyberPalette.MatrixEmerald else CyberPalette.NeonCyan
+                    if (snapA != null) drawCircle(c1.copy(alpha = 0.28f), radius = 14f, center = p1)
+                    if (snapB != null) drawCircle(c2.copy(alpha = 0.28f), radius = 14f, center = p2)
+                    drawCircle(c1, radius = 7.5f, center = p1, style = Stroke(width = 2.2f))
+                    drawCircle(c2, radius = 7.5f, center = p2, style = Stroke(width = 2.2f))
                 } else if (selectedTool.isComponent) {
                     val preferVert = selectedTool == DrawTool.VOLTAGE_SOURCE ||
                         selectedTool == DrawTool.CURRENT_SOURCE ||
-                        selectedTool == DrawTool.CAPACITOR
+                        selectedTool == DrawTool.CAPACITOR ||
+                        selectedTool == DrawTool.THERMAL_CAPACITOR ||
+                        selectedTool == DrawTool.HEAT_SOURCE
                     val (gA, gB) = TouchSchematicEngine.normalizeComponentSpan(
                         snapA?.first ?: startSc,
                         snapB?.first ?: endSc,
@@ -452,14 +623,19 @@ fun SchematicCanvas(
                         isProbed = true,
                         pulsePhase = pulsePhase,
                     )
-                    drawCircle(previewAccent, radius = 8f, center = sA, style = Stroke(width = 2f))
-                    drawCircle(previewAccent, radius = 8f, center = sB, style = Stroke(width = 2f))
+                    val c1 = if (snapA != null) CyberPalette.MatrixEmerald else previewAccent
+                    val c2 = if (snapB != null) CyberPalette.MatrixEmerald else previewAccent
+                    if (snapA != null) drawCircle(c1.copy(alpha = 0.28f), radius = 14f, center = sA)
+                    if (snapB != null) drawCircle(c2.copy(alpha = 0.28f), radius = 14f, center = sB)
+                    drawCircle(c1, radius = 8f, center = sA, style = Stroke(width = 2f))
+                    drawCircle(c2, radius = 8f, center = sB, style = Stroke(width = 2f))
                 }
             }
         }
 
         val s = LocalAppStrings.current
         val isEn = s.language == AppLanguage.EN
+        val isViewTransformed = abs(userScale - 1f) > 0.03f || hypot(userPan.x, userPan.y) > 4f
 
         // Top HUD bar + optional compact DrawTool palette
         Column(
@@ -483,6 +659,36 @@ fun SchematicCanvas(
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f),
                 )
+
+                // 1-tap Reset Zoom/Pan button when the viewport has been zoomed or panned
+                if (isViewTransformed) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(CyberPalette.PanelElevated.copy(alpha = 0.92f))
+                            .border(1.dp, CyberPalette.PlasmaAmber.copy(alpha = 0.75f), RoundedCornerShape(7.dp))
+                            .clickable {
+                                userScale = 1f
+                                userPan = Offset.Zero
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CenterFocusStrong,
+                            contentDescription = s.btnResetViewCd,
+                            tint = CyberPalette.PlasmaAmber,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "${(userScale * 100).toInt()}%",
+                            color = CyberPalette.PlasmaAmber,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 9.sp,
+                        )
+                    }
+                }
 
                 // New empty schematic button ("NEU" / "NEW")
                 Row(
@@ -813,12 +1019,13 @@ private fun DrawScope.drawPlacedComponent(
     junctionTempC: Double?,
     labelPaint: Paint,
     valuePaint: Paint,
+    dimmed: Boolean = false,
 ) {
     val pA = fit.toScreen(comp.pinA)
     val pB = fit.toScreen(comp.pinB)
     val center = Offset((pA.x + pB.x) * 0.5f, (pA.y + pB.y) * 0.5f)
 
-    val accent = when {
+    val baseAccent = when {
         isProbed -> CyberPalette.NeonCyan
         comp.spec.kind.isControl() -> CyberPalette.MatrixEmerald
         comp.spec.kind.isThermal() -> CyberPalette.NeonMagenta
@@ -828,6 +1035,7 @@ private fun DrawScope.drawPlacedComponent(
         comp.spec.kind is ComponentKind.OpAmp -> CyberPalette.Ultraviolet
         else -> CyberPalette.NeonCyan
     }
+    val accent = if (dimmed) baseAccent.copy(alpha = 0.28f) else baseAccent
 
     drawComponentSymbol(
         kind = comp.spec.kind,
@@ -835,7 +1043,7 @@ private fun DrawScope.drawPlacedComponent(
         pinB = pB,
         scale = fit.scale,
         accent = accent,
-        isProbed = isProbed,
+        isProbed = isProbed && !dimmed,
         pulsePhase = pulsePhase,
     )
 
@@ -843,6 +1051,7 @@ private fun DrawScope.drawPlacedComponent(
     val isVert = comp.orientation == Orientation.VERTICAL
     labelPaint.textAlign = if (isVert) Paint.Align.LEFT else Paint.Align.CENTER
     valuePaint.textAlign = if (isVert) Paint.Align.LEFT else Paint.Align.CENTER
+    labelPaint.color = if (dimmed) CyberPalette.TextPrimary.copy(alpha = 0.28f).toArgb() else CyberPalette.TextPrimary.toArgb()
     val labelOffset = if (isVert) {
         Offset(center.x + (26f * fit.scale).coerceIn(16f, 38f), center.y - 4f)
     } else {
@@ -860,7 +1069,7 @@ private fun DrawScope.drawPlacedComponent(
         labelOffset.y + lineStep,
         valuePaint,
     )
-    if (lossWatts != null && lossWatts > 0.0) {
+    if (lossWatts != null && lossWatts > 0.0 && !dimmed) {
         valuePaint.color = CyberPalette.NeonMagenta.toArgb()
         val thermalText = if (junctionTempC != null) {
             "${SiFormat.format(lossWatts, "W", 1)}·${SiFormat.formatTempC(junctionTempC)}"
@@ -874,6 +1083,32 @@ private fun DrawScope.drawPlacedComponent(
             valuePaint,
         )
     }
+    labelPaint.color = CyberPalette.TextPrimary.toArgb()
     labelPaint.textAlign = Paint.Align.CENTER
     valuePaint.textAlign = Paint.Align.CENTER
+}
+
+private fun pointToSegmentDistance(p: Offset, a: Offset, b: Offset): Float {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val lenSq = dx * dx + dy * dy
+    if (lenSq < 1e-4f) return hypot(p.x - a.x, p.y - a.y)
+    val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq).coerceIn(0f, 1f)
+    val projX = a.x + t * dx
+    val projY = a.y + t * dy
+    return hypot(p.x - projX, p.y - projY)
+}
+
+private fun findHitComponent(
+    tap: Offset,
+    scene: SchematicScene,
+    fit: FitTransform,
+    minDistPx: Float,
+): PlacedComponent? {
+    val maxDistPx = maxOf(minDistPx, 26f * fit.scale)
+    return scene.components.minByOrNull { comp ->
+        pointToSegmentDistance(tap, fit.toScreen(comp.pinA), fit.toScreen(comp.pinB))
+    }?.takeIf { comp ->
+        pointToSegmentDistance(tap, fit.toScreen(comp.pinA), fit.toScreen(comp.pinB)) < maxDistPx
+    }
 }

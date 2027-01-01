@@ -443,6 +443,41 @@ class JouleonViewModel : ViewModel() {
         }
     }
 
+    fun onCanvasMoveComponent(compId: String, rawDelta: GridPoint) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            val initialScene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
+            // Every part as drawn: parts added by voice have no placement of their own yet and would
+            // otherwise change their place when this one gets one.
+            val (basePlacements, baseWires) = TouchSchematicEngine.snapshotPlacements(initialScene)
+            val result = TouchSchematicEngine.moveComponent(
+                circuit = st.circuit,
+                scene = initialScene,
+                placements = basePlacements,
+                wires = baseWires,
+                compId = compId,
+                rawDelta = rawDelta,
+            )
+            val changed = result.placements != basePlacements ||
+                result.wires != baseWires ||
+                result.circuit != st.circuit
+            if (!changed) return@launch
+            pushUndoSnapshot(st)
+            _uiState.update {
+                it.copy(
+                    circuit = result.circuit,
+                    customPlacements = result.placements,
+                    customWires = result.wires,
+                    probedTarget = result.touchedComponentId ?: it.probedTarget,
+                    feedbackMessage = "[TOUCH] ${result.message}",
+                )
+            }
+            if (result.circuit != st.circuit) {
+                simulateIfReady(result.circuit, st.analysis)
+            }
+        }
+    }
+
     fun onSaveEditedComponent(updated: ComponentSpec) {
         viewModelScope.launch {
             val st = _uiState.value
@@ -465,6 +500,7 @@ class JouleonViewModel : ViewModel() {
     fun onRotateEditingComponent() {
         val st = _uiState.value
         val comp = st.editingComponent ?: return
+        val s = AppStrings.forLanguage(st.language)
         val basePlacements = st.customPlacements.ifEmpty {
             TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(st.circuit)).first
         }
@@ -473,7 +509,7 @@ class JouleonViewModel : ViewModel() {
         _uiState.update {
             it.copy(
                 customPlacements = rotated,
-                feedbackMessage = "${comp.id} um 90° gedreht",
+                feedbackMessage = s.componentRotated(comp.id),
             )
         }
     }
@@ -491,22 +527,26 @@ class JouleonViewModel : ViewModel() {
     private fun deleteComponentById(compId: String) {
         viewModelScope.launch {
             val st = _uiState.value
+            val s = AppStrings.forLanguage(st.language)
             pushUndoSnapshot(st)
-            val nextCircuit = st.circuit.copy(
-                components = st.circuit.components.filterNot { it.id == compId },
+            val res = TouchSchematicEngine.deleteComponent(
+                circuit = st.circuit,
+                placements = st.customPlacements,
+                wires = st.customWires,
+                compId = compId,
             )
-            val nextPlacements = st.customPlacements - compId
             _uiState.update {
                 it.copy(
-                    circuit = nextCircuit,
-                    customPlacements = nextPlacements,
-                    feedbackMessage = "[TOUCH] $compId gelöscht",
+                    circuit = res.circuit,
+                    customPlacements = res.placements,
+                    customWires = res.wires,
+                    feedbackMessage = s.componentDeleted(compId),
                 )
             }
-            if (nextCircuit.components.isEmpty()) {
+            if (res.circuit.components.isEmpty()) {
                 _uiState.update { it.copy(simulation = null, showLossesPanel = false) }
             } else {
-                simulateIfReady(nextCircuit, st.analysis)
+                simulateIfReady(res.circuit, st.analysis)
             }
         }
     }

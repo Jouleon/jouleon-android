@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
                         onSelectDrawTool = { tool -> viewModel.onSelectDrawTool(tool) },
                         onDrawGestureFinished = { start, end -> viewModel.onCanvasDrawGesture(start, end) },
                         onDrawTap = { pt, hitId -> viewModel.onCanvasDrawTap(pt, hitId) },
+                        onMoveComponent = { id, delta -> viewModel.onCanvasMoveComponent(id, delta) },
                         onSaveEditedComponent = { spec -> viewModel.onSaveEditedComponent(spec) },
                         onRotateEditingComponent = { viewModel.onRotateEditingComponent() },
                         onDeleteEditingComponent = { viewModel.onDeleteEditingComponent() },

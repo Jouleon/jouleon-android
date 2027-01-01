@@ -199,7 +199,7 @@ private val HELP_GROUPS_EN = listOf(
     ),
     CommandGroup(
         title = "4. Finger Drawing, Text Popover & New",
-        description = "Tap “DRAW” above (drag/tap parts, WIRE, GND, EDIT), “NEW” for a blank canvas, or the Keyboard icon below for the floating text popover:",
+        description = "Tap “DRAW” above (drag/tap parts, WIRE, GND, MOVE), “NEW” for a blank canvas, or the Keyboard icon below for the floating text popover:",
         examples = listOf(
             "New schematic",
             "Schematic only",
