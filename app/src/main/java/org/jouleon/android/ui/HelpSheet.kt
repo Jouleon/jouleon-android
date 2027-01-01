@@ -17,12 +17,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -220,6 +227,11 @@ fun HelpCommandDialog(
     val s = LocalAppStrings.current
     val catalog = if (language == AppLanguage.EN) COMPONENT_CATALOG_EN else COMPONENT_CATALOG_DE
     val groups = if (language == AppLanguage.EN) HELP_GROUPS_EN else HELP_GROUPS_DE
+    var showArticles by rememberSaveable { mutableStateOf(false) }
+
+    if (showArticles) {
+        EncyclopediaDialog(steps = emptyList(), onDismiss = { showArticles = false })
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -293,6 +305,30 @@ fun HelpCommandDialog(
                             )
                         }
                     }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CyberPalette.PanelElevated)
+                        .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .clickable { showArticles = true }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                        contentDescription = null,
+                        tint = CyberPalette.NeonCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = s.encyclopediaTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyberPalette.TextPrimary,
+                    )
                 }
 
                 // Complete catalog of all 16 electrical, control & thermal components
