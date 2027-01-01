@@ -13,8 +13,8 @@ android {
         applicationId = "org.jouleon.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.1.12-alpha"
+        versionCode = 14
+        versionName = "0.1.13-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
