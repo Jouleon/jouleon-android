@@ -91,7 +91,11 @@ fun calculationArticles(simulation: SimulationResponse?, showLosses: Boolean): L
             if (simulation.dc.nodeVoltages.isEmpty() && simulation.dc.thermalNodes.isNotEmpty()) {
                 listOf("thermal-network")
             } else {
-                listOf("dc-operating-point", "solver-equations")
+                listOfNotNull(
+                    "dc-operating-point",
+                    "thermal-network".takeIf { simulation.dc.thermalNodes.isNotEmpty() },
+                    "solver-equations",
+                )
             }
         else -> emptyList()
     }

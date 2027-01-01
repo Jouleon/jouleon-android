@@ -132,6 +132,13 @@ class EncyclopediaTest {
                 assertTrue(id, "android" in article!!.apps)
             }
         }
+        assertEquals(
+            listOf("dc-operating-point", "thermal-network", "solver-equations"),
+            calculationArticles(
+                SimulationResponse(ok = true, dc = dc.copy(thermalNodes = heatOnly.thermalNodes)),
+                false,
+            ),
+        )
         assertEquals(emptyList<String>(), calculationArticles(null, false))
         assertEquals(emptyList<String>(), calculationArticles(SimulationResponse(ok = false, error = "x"), false))
     }
