@@ -6,14 +6,19 @@ import org.jouleon.android.bridge.ComponentSpec
 import org.jouleon.android.bridge.JouleonNative
 import org.jouleon.android.bridge.TemplateRequest
 import org.jouleon.android.layout.CustomPinPlacement
+import org.jouleon.android.layout.CustomWire
+import org.jouleon.android.layout.DrawTool
 import org.jouleon.android.layout.GridPoint
+import org.jouleon.android.layout.NetDomain
 import org.jouleon.android.layout.SchematicLayout
 import org.jouleon.android.layout.SchematicScene
+import org.jouleon.android.layout.TouchEditResult
 import org.jouleon.android.layout.TouchSchematicEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.hypot
+import kotlin.random.Random
 
 /**
  * Moving and deleting parts must keep the drawing and the netlist in step: pins that were joined by
@@ -63,35 +68,82 @@ class TouchEditorMoveTest {
         return out
     }
 
+    private class Sheet(
+        val circuit: CircuitSpec,
+        val placements: Map<String, CustomPinPlacement>,
+        val wires: List<CustomWire>,
+    ) {
+        val scene = SchematicLayout.layout(circuit, placements, wires)
+
+        /** Domain and net of each pin. */
+        val nets = circuit.components.flatMap { c ->
+            val domain = if (c.kind.isThermal()) "TH:" else ""
+            listOf("${c.id}.A" to domain + c.nodeA.uppercase(), "${c.id}.B" to domain + c.nodeB.uppercase())
+        }.toMap()
+    }
+
+    private fun Sheet.after(r: TouchEditResult) = if (r.refused) this else Sheet(r.circuit, r.placements, r.wires)
+
+    private fun Sheet.move(id: String, dx: Float, dy: Float) =
+        TouchSchematicEngine.moveComponent(circuit, scene, placements, wires, id, GridPoint(dx, dy))
+
+    private fun Sheet.rotate(id: String) = TouchSchematicEngine.rotateComponent(circuit, scene, placements, wires, id)
+
+    private fun Sheet.wire(a: GridPoint, b: GridPoint) =
+        TouchSchematicEngine.connectWire(circuit, scene, placements, wires, a, b)
+
+    private fun Sheet.place(tool: DrawTool, a: GridPoint, b: GridPoint = a) =
+        TouchSchematicEngine.placeComponent(circuit, scene, placements, wires, tool, a, b)
+
+    private fun Sheet.pin(name: String): GridPoint {
+        val p = requireNotNull(placements[name.substringBefore(".")]) { name }
+        return if (name.endsWith(".A")) p.pinA else p.pinB
+    }
+
+    private fun sheet(templateName: String): Sheet {
+        val circuit = template(templateName)
+        val (placements, wires) = TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(circuit))
+        return Sheet(circuit, placements, wires)
+    }
+
+    /** Pairs that the drawing joins, split by the netlist into right and wrong ones. */
+    private fun Sheet.pairs(): Pair<Set<Pair<String, String>>, Set<Pair<String, String>>> {
+        val (right, wrong) = drawnPairs(scene).partition { (p, q) -> nets[p] == nets[q] }
+        return right.toSet() to wrong.toSet()
+    }
+
+    /** Right connections that [next] no longer shows, and wrong ones that only [next] shows. */
+    private fun compare(before: Sheet, next: Sheet, acrossDomains: Boolean = true): String? {
+        val (right, wrong) = before.pairs()
+        val (nextRight, nextWrong) = next.pairs()
+        val ids = next.circuit.components.map { it.id }.toSet()
+        val lost = (right - nextRight).filter { (p, q) -> p.substringBefore(".") in ids && q.substringBefore(".") in ids }
+        fun domain(pin: String) = NetDomain.of(next.circuit.components.first { it.id == pin.substringBefore(".") }.kind)
+        val added = (nextWrong - wrong).filter { (p, q) -> acrossDomains || domain(p) == domain(q) }
+        return if (lost.isEmpty() && added.isEmpty()) null else "lost $lost, wrongly joined $added"
+    }
+
     @Test
-    fun movingAnyPartOfAnyTemplateKeepsItsDrawnConnections() {
+    fun movingTurningAndDeletingKeepTheDrawingOfEveryTemplateRight() {
         val broken = mutableListOf<String>()
         for (name in templates) {
-            val circuit = template(name)
-            val auto = SchematicLayout.layout(circuit)
-            val (placements, wires) = TouchSchematicEngine.snapshotPlacements(auto)
-            // Only real connections: the automatic layout also leads a thermal wire past foreign pins.
-            val nets = circuit.components.flatMap { listOf("${it.id}.A" to it.nodeA, "${it.id}.B" to it.nodeB) }.toMap()
-            val before = drawnPairs(SchematicLayout.layout(circuit, placements, wires))
-                .filter { (p, q) -> nets[p].equals(nets[q], ignoreCase = true) }
-            assertTrue("$name has drawn connections", before.isNotEmpty())
-            for (comp in circuit.components) {
-                for (delta in listOf(GridPoint(0f, 40f), GridPoint(40f, 80f), GridPoint(-40f, 0f))) {
-                    val scene = SchematicLayout.layout(circuit, placements, wires)
-                    val first = TouchSchematicEngine.moveComponent(circuit, scene, placements, wires, comp.id, delta)
-                    val scene1 = SchematicLayout.layout(first.circuit, first.placements, first.wires)
-                    val second = TouchSchematicEngine.moveComponent(
-                        first.circuit, scene1, first.placements, first.wires, comp.id, GridPoint(40f, 40f),
-                    )
-                    val scene2 = SchematicLayout.layout(second.circuit, second.placements, second.wires)
-                    for ((step, s) in listOf(1 to scene1, 2 to scene2)) {
-                        val lost = before - drawnPairs(s)
-                        if (lost.isNotEmpty()) broken += "$name ${comp.id} $delta step $step: $lost"
+            val start = sheet(name)
+            assertTrue("$name has drawn connections", start.pairs().first.isNotEmpty())
+            for (id in start.circuit.components.map { it.id }) {
+                val edits = listOf(0f to 40f, 40f to 80f, -40f to 0f, 120f to 0f, 0f to -120f)
+                    .map { (dx, dy) -> "move $dx,$dy" to start.move(id, dx, dy) } +
+                    ("rotate" to start.rotate(id)) +
+                    ("delete" to TouchSchematicEngine.deleteComponent(start.circuit, start.placements, start.wires, id))
+                for ((what, result) in edits) {
+                    val next = start.after(result)
+                    compare(start, next)?.let { broken += "$name $id $what: $it" }
+                    if (what != "delete") {
+                        compare(next, next.after(next.move(id, 40f, 40f)))?.let { broken += "$name $id $what, then move: $it" }
                     }
                 }
             }
         }
-        assertTrue("${broken.size} moves lost a drawn connection:\n" + broken.take(12).joinToString("\n"), broken.isEmpty())
+        assertTrue("${broken.size} edits:\n" + broken.take(15).joinToString("\n"), broken.isEmpty())
     }
 
     @Test
@@ -184,33 +236,159 @@ class TouchEditorMoveTest {
     }
 
     @Test
-    fun deletingAPartKeepsThermalWiresAfterGroundOrWire() {
-        val circuit = template("buck_thermal")
-        val (placements, wires) = TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(circuit))
-        val scene = SchematicLayout.layout(circuit, placements, wires)
-        val hs = requireNotNull(placements["RTH1"]).pinB
-        val thermal = wires.count { it.net.startsWith("TH:") }
-        val grounded = TouchSchematicEngine.attachGround(circuit, scene, placements, wires, hs)
-        val wired = TouchSchematicEngine.connectWire(
-            circuit, scene, placements, wires, hs, requireNotNull(placements["RTH1"]).pinA,
+    fun aPinOnTheMiddleOfAWireJoinsItsNet() {
+        // R1 - wire - R2 on y = 120, and a loose R3 below.
+        fun r(id: String, a: String, b: String) = ComponentSpec(id, ComponentKind.Resistor(1e3), a, b)
+        val start = Sheet(
+            CircuitSpec("t", listOf(r("R1", "IN", "OUT"), r("R2", "OUT", "N1"), r("R3", "N2", "N3"))),
+            mapOf(
+                "R1" to CustomPinPlacement(GridPoint(80f, 120f), GridPoint(200f, 120f)),
+                "R2" to CustomPinPlacement(GridPoint(400f, 120f), GridPoint(520f, 120f)),
+                "R3" to CustomPinPlacement(GridPoint(280f, 240f), GridPoint(280f, 360f)),
+            ),
+            listOf(CustomWire("OUT", GridPoint(200f, 120f), GridPoint(400f, 120f))),
         )
-        for (edit in listOf(grounded, wired)) {
-            assertTrue(edit.circuit != circuit)
-            val res = TouchSchematicEngine.deleteComponent(edit.circuit, edit.placements, edit.wires, "C1")
-            assertEquals(edit.message, thermal, res.wires.count { it.net.startsWith("TH:") })
+        val moved = start.after(start.move("R3", 0f, -120f))
+        assertEquals("OUT", moved.circuit.components.first { it.id == "R3" }.nodeA)
+        assertTrue("a dot shows the connection", GridPoint(280f, 120f) in moved.scene.junctions)
+        // Away again: the wire stays and a new one leads to the pin.
+        val away = moved.after(moved.move("R3", 40f, 80f))
+        assertEquals(null, compare(moved, away))
+
+        val placed = start.after(start.place(DrawTool.CAPACITOR, GridPoint(325f, 110f)))
+        assertEquals("OUT", placed.circuit.components.first { it.id == "C1" }.nodeA)
+        assertEquals(GridPoint(320f, 120f), placed.pin("C1.A"))
+        val wired = start.after(start.wire(GridPoint(280f, 240f), GridPoint(285f, 125f)))
+        assertEquals("OUT", wired.circuit.components.first { it.id == "R3" }.nodeA)
+    }
+
+    @Test
+    fun fourTurnsLeadBackAndWiresFollow() {
+        val start = sheet("rc_lowpass")
+        var s = start.after(start.move("C1", 120f, 120f))
+        val before = s.placements
+        val joined = s.pairs().first
+        repeat(4) {
+            val turned = s.rotate("C1")
+            assertTrue(turned.message, !turned.refused)
+            s = s.after(turned)
+            assertEquals(joined, s.pairs().first)
+        }
+        assertEquals(before, s.placements)
+        assertEquals(start.circuit, s.circuit)
+    }
+
+    @Test
+    fun aMoveNeverShortCircuitsAPart() {
+        val start = sheet("rc_lowpass")
+        // R1.A (IN) would land on C1.A (OUT), where R1 already ends with its other pin.
+        val a = start.pin("R1.A")
+        val b = start.pin("C1.A")
+        val result = start.move("R1", b.x - a.x, b.y - a.y)
+        assertTrue(result.refused)
+        assertEquals(start.circuit, result.circuit)
+        assertEquals(start.wires, result.wires)
+    }
+
+    @Test
+    fun wiresAndGroundStayInTheirDomain() {
+        val start = sheet("buck_regulated")
+        val thermal = sheet("buck_thermal")
+        assertTrue(thermal.wire(thermal.pin("RTH1.B"), thermal.pin("C1.A")).refused)
+        assertTrue(thermal.wire(thermal.pin("RTH1.A"), thermal.pin("RTH2.A")).refused)
+        val ground = TouchSchematicEngine.attachGround(
+            thermal.circuit, thermal.scene, thermal.placements, thermal.wires, thermal.pin("RTH1.B"),
+        )
+        assertTrue(ground.refused)
+
+        // A wire to the sense pin changes what the controller reads and no net.
+        val ctrl = start.circuit.components.first { it.kind is ComponentKind.PiController }.id
+        val sensed = start.wire(start.pin("$ctrl.A"), start.pin("L1.A"))
+        assertTrue(sensed.message, !sensed.refused)
+        val l1 = start.circuit.components.first { it.id == "L1" }.nodeA
+        assertEquals(
+            start.circuit.components.map { if (it.id == ctrl) it.copy(nodeA = l1) else it },
+            sensed.circuit.components,
+        )
+    }
+
+    @Test
+    fun aPartDrawnFromAPinOfATemplateIsConnected() {
+        // The pins of a template are not on the grid.
+        for (name in listOf("rc_lowpass", "buck", "opamp", "rectifier")) {
+            val start = sheet(name)
+            for (id in start.circuit.components.filterNot { it.kind.isNonElectrical() }.map { it.id }) {
+                for (pin in listOf("$id.A", "$id.B")) {
+                    val at = start.pin(pin)
+                    val net = requireNotNull(start.nets[pin])
+                    val drawn = start.place(DrawTool.RESISTOR, at, GridPoint(at.x + 7f, at.y + 130f))
+                    assertEquals("$name drag from $pin", net, drawn.circuit.components.last().nodeA)
+                    val tapped = start.after(start.place(DrawTool.RESISTOR, GridPoint(at.x + 5f, at.y - 6f)))
+                    assertEquals("$name tap on $pin", net, tapped.circuit.components.last().nodeA)
+                }
+            }
         }
     }
 
     @Test
-    fun deletingAPartKeepsTheThermalAndControlWires() {
-        for (name in listOf("buck_thermal", "thermal_rc", "buck_regulated")) {
-            val circuit = template(name)
-            val (placements, wires) = TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(circuit))
-            val victim = circuit.components.last().id
-            val res = TouchSchematicEngine.deleteComponent(circuit, placements, wires, victim)
-            val nets = res.circuit.components.flatMap { listOf(it.nodeA.uppercase(), it.nodeB.uppercase()) }.toSet()
-            val lost = (wires - res.wires.toSet()).filter { it.net.substringAfter(":") in nets }
-            assertTrue("$name without $victim lost wires of nets in use: $lost", lost.isEmpty())
+    fun aCapacitorTappedOntoGroundIsNotShortCircuited() {
+        val start = sheet("rc_lowpass")
+        val placed = start.place(DrawTool.CAPACITOR, start.pin("V1.B")).circuit.components.last()
+        assertEquals("GND", placed.nodeA)
+        assertTrue(placed.nodeB, placed.nodeB != "GND")
+    }
+
+    @Test
+    fun aLooseWireHasANetOfItsOwnAndStaysWhenAPartIsDeleted() {
+        val start = sheet("rc_lowpass")
+        val loose = start.after(start.wire(GridPoint(480f, 480f), GridPoint(600f, 480f)))
+        val net = (loose.wires - start.wires.toSet()).single().net
+        assertTrue("$net is new", net !in start.nets.values)
+        val deleted = TouchSchematicEngine.deleteComponent(loose.circuit, loose.placements, loose.wires, "R1")
+        assertTrue(deleted.wires.any { it.net == net })
+        val joined = loose.place(DrawTool.RESISTOR, GridPoint(600f, 480f), GridPoint(600f, 600f))
+        assertEquals(net, joined.circuit.components.last().nodeA)
+    }
+
+    @Test
+    fun editingANodeByNameTakesItsOldWireAway() {
+        val start = sheet("rc_lowpass")
+        val moved = start.after(start.move("C1", 120f, 0f))
+        val c1 = moved.circuit.components.first { it.id == "C1" }.copy(nodeA = "IN")
+        val wires = TouchSchematicEngine.wiresAfterNodeEdit(moved.scene, c1)
+        val edited = Sheet(
+            moved.circuit.copy(components = moved.circuit.components.map { if (it.id == "C1") c1 else it }),
+            moved.placements,
+            wires,
+        )
+        assertEquals(emptySet<Pair<String, String>>(), edited.pairs().second)
+    }
+
+    /**
+     * A random move can put a thermal or control pin on an electrical wire. That joins nothing by
+     * design (see [droppingAPartOnAPinOfAnotherDomainLeavesTheNetsAlone]), so only connections drawn
+     * within one domain count here. The test over all templates above is strict about the others too.
+     */
+    @Test
+    fun manyEditsInARowKeepDrawingAndNetlistInStep() {
+        val random = Random(7)
+        val broken = mutableListOf<String>()
+        for (name in templates) {
+            repeat(4) {
+                var s = sheet(name)
+                repeat(25) { step ->
+                    val id = s.circuit.components.random(random).id
+                    val result = if (random.nextInt(4) == 0) {
+                        s.rotate(id)
+                    } else {
+                        s.move(id, random.nextInt(-5, 6) * 40f, random.nextInt(-4, 5) * 40f)
+                    }
+                    val next = s.after(result)
+                    compare(s, next, acrossDomains = false)?.let { broken += "$name step $step ${result.message}: $it" }
+                    s = next
+                }
+            }
         }
+        assertTrue("${broken.size} of ${templates.size * 100}:\n" + broken.take(15).joinToString("\n"), broken.isEmpty())
     }
 }

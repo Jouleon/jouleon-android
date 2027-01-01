@@ -3,6 +3,7 @@ package org.jouleon.android
 import org.jouleon.android.bridge.AnalysisKind
 import org.jouleon.android.bridge.CircuitSpec
 import org.jouleon.android.bridge.ComponentKind
+import org.jouleon.android.bridge.ComponentSpec
 import org.jouleon.android.bridge.JouleonNative
 import org.jouleon.android.bridge.SimulationRequest
 import org.jouleon.android.bridge.SourceWaveform
@@ -56,8 +57,10 @@ class TouchSchematicEngineTest {
         val initial = mapOf(
             "R1" to CustomPinPlacement(GridPoint(160f, 120f), GridPoint(280f, 120f)),
         )
-        val rotated = TouchSchematicEngine.rotateComponent(initial, "R1")
-        val p = requireNotNull(rotated["R1"])
+        val circuit = CircuitSpec("t", listOf(ComponentSpec("R1", ComponentKind.Resistor(1e3), "IN", "OUT")))
+        val scene = SchematicLayout.layout(circuit, initial, emptyList())
+        val rotated = TouchSchematicEngine.rotateComponent(circuit, scene, initial, emptyList(), "R1")
+        val p = requireNotNull(rotated.placements["R1"])
         assertEquals("Rotated pins must share X coordinate", p.pinA.x, p.pinB.x, 1e-4f)
         assertTrue("Rotated vertical span must be preserved", abs(p.pinB.y - p.pinA.y) >= 80f)
     }

@@ -391,7 +391,7 @@ class JouleonViewModel : ViewModel() {
                     feedbackMessage = "[TOUCH] ${result.message}",
                 )
             }
-            simulateIfReady(result.circuit, st.analysis)
+            if (!result.refused) simulateIfReady(result.circuit, st.analysis)
         }
     }
 
@@ -438,7 +438,14 @@ class JouleonViewModel : ViewModel() {
                 }
             }
             st.selectedTool.isComponent -> {
-                onCanvasDrawGesture(scenePt, scenePt)
+                // On the body of a part a tap means this part; a new one would only cover it.
+                val scene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
+                val comp = TouchSchematicEngine.componentAt(scene, scenePt)
+                if (comp != null) {
+                    _uiState.update { it.copy(editingComponent = comp, probedTarget = comp.id) }
+                } else {
+                    onCanvasDrawGesture(scenePt, scenePt)
+                }
             }
         }
     }
@@ -458,10 +465,10 @@ class JouleonViewModel : ViewModel() {
                 compId = compId,
                 rawDelta = rawDelta,
             )
-            val changed = result.placements != basePlacements ||
-                result.wires != baseWires ||
-                result.circuit != st.circuit
-            if (!changed) return@launch
+            if (result.refused) {
+                if (result.message != compId) _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}") }
+                return@launch
+            }
             pushUndoSnapshot(st)
             _uiState.update {
                 it.copy(
@@ -485,9 +492,16 @@ class JouleonViewModel : ViewModel() {
             val nextCircuit = st.circuit.copy(
                 components = st.circuit.components.map { if (it.id == updated.id) updated else it },
             )
+            val scene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
+            val nextWires = if (st.customPlacements.isEmpty()) {
+                st.customWires
+            } else {
+                TouchSchematicEngine.wiresAfterNodeEdit(scene, updated)
+            }
             _uiState.update {
                 it.copy(
                     circuit = nextCircuit,
+                    customWires = nextWires,
                     editingComponent = null,
                     probedTarget = updated.id,
                     feedbackMessage = "${updated.id} → ${SiFormat.formatComponentValue(updated.kind)} (${updated.nodeA}–${updated.nodeB})",
@@ -501,16 +515,26 @@ class JouleonViewModel : ViewModel() {
         val st = _uiState.value
         val comp = st.editingComponent ?: return
         val s = AppStrings.forLanguage(st.language)
-        val basePlacements = st.customPlacements.ifEmpty {
-            TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(st.circuit)).first
+        val scene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
+        val (basePlacements, baseWires) = TouchSchematicEngine.snapshotPlacements(scene)
+        val result = TouchSchematicEngine.rotateComponent(st.circuit, scene, basePlacements, baseWires, comp.id)
+        if (result.refused) {
+            _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}") }
+            return
         }
         pushUndoSnapshot(st)
-        val rotated = TouchSchematicEngine.rotateComponent(basePlacements, comp.id)
         _uiState.update {
             it.copy(
-                customPlacements = rotated,
+                circuit = result.circuit,
+                customPlacements = result.placements,
+                customWires = result.wires,
+                // The dialog stays open: it must not write back the net names from before the turn.
+                editingComponent = result.circuit.components.find { c -> c.id == comp.id },
                 feedbackMessage = s.componentRotated(comp.id),
             )
+        }
+        if (result.circuit != st.circuit) {
+            viewModelScope.launch { simulateIfReady(result.circuit, st.analysis) }
         }
     }
 
