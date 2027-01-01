@@ -70,6 +70,7 @@ fun MainScreen(
     onSelectDrawTool: (DrawTool) -> Unit,
     onDrawGestureFinished: (GridPoint, GridPoint) -> Unit,
     onDrawTap: (GridPoint, String?) -> Unit,
+    onMoveComponent: (String, GridPoint) -> Unit,
     onSaveEditedComponent: (ComponentSpec) -> Unit,
     onRotateEditingComponent: () -> Unit,
     onDeleteEditingComponent: () -> Unit,
@@ -197,6 +198,7 @@ fun MainScreen(
                         onSelectDrawTool = onSelectDrawTool,
                         onDrawGestureFinished = onDrawGestureFinished,
                         onDrawTap = onDrawTap,
+                        onMoveComponent = onMoveComponent,
                         modifier = Modifier
                             .fillMaxHeight()
                             .weight(0.5f),
@@ -242,6 +244,7 @@ fun MainScreen(
                             onSelectDrawTool = onSelectDrawTool,
                             onDrawGestureFinished = onDrawGestureFinished,
                             onDrawTap = onDrawTap,
+                            onMoveComponent = onMoveComponent,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.46f else 1f),

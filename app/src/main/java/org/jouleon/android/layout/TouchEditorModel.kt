@@ -20,9 +20,14 @@ enum class DrawTool(
     val isThermal: Boolean = false,
     val isControl: Boolean = false,
 ) {
-    SELECT("WERT", "EDIT", "Bauteil antippen zum Bearbeiten (Wert, Knoten, Drehen)", "Tap a part to edit value, nodes, or rotate"),
-    WIRE("DRAHT", "WIRE", "Von Pin zu Pin ziehen, um Knoten elektrisch zu verbinden", "Drag from pin to pin to wire and merge nets"),
-    GND("GND", "GND", "Pin oder Knoten antippen, um Masse (GND) zu setzen", "Tap a pin to attach ground (GND)"),
+    SELECT(
+        "WERT",
+        "MOVE",
+        "Bauteil ziehen = verschieben · tippen = Wert · 2 Finger = Zoom",
+        "Drag part = move · tap = edit · 2 fingers = zoom/pan",
+    ),
+    WIRE("DRAHT", "WIRE", "Von Pin zu Pin ziehen (2 Finger = Zoom/Pan)", "Drag pin to pin to wire (2 fingers = zoom/pan)"),
+    GND("GND", "GND", "Pin antippen für Masse (GND) · 2 Finger = Zoom", "Tap a pin to attach GND · 2 fingers = zoom"),
     RESISTOR("R", "R", "Ziehen oder tippen: Widerstand (1 kΩ) platzieren", "Drag or tap: place Resistor (1 kΩ)", "resistor"),
     CAPACITOR("C", "C", "Ziehen oder tippen: Kondensator (10 µF) platzieren", "Drag or tap: place Capacitor (10 µF)", "capacitor"),
     INDUCTOR("L", "L", "Ziehen oder tippen: Spule (100 µH) platzieren", "Drag or tap: place Inductor (100 µH)", "inductor"),
@@ -37,7 +42,7 @@ enum class DrawTool(
     DEVICE_HEAT("DH", "DH", "Ziehen oder tippen: Halbleiterverluste P(Q1)", "Drag or tap: place Device Heat P(Q1)", "device_heat", isThermal = true),
     FIXED_TEMP("TF", "TF", "Ziehen oder tippen: Feste Temperatur (60 °C)", "Drag or tap: place Fixed Temp (60 °C)", "fixed_temperature", isThermal = true),
     HEAT_SOURCE("QH", "QH", "Ziehen oder tippen: Wärmequelle (5 W)", "Drag or tap: place Heat Source (5 W)", "heat_source", isThermal = true),
-    DELETE("LÖSCH", "DEL", "Bauteil antippen zum Löschen", "Tap a component to delete"),
+    DELETE("LÖSCH", "DEL", "Bauteil antippen zum Löschen · 2 Finger = Zoom", "Tap a component to delete · 2 fingers = zoom"),
     ;
 
     val isComponent: Boolean get() = kindKey != null
@@ -73,7 +78,8 @@ data class TouchEditResult(
 object TouchSchematicEngine {
     const val GRID_STEP = 40f
     const val DEFAULT_SPAN = 120f
-    const val SNAP_RADIUS = 28f
+    const val SNAP_RADIUS = 32f
+    const val WIRE_SNAP_RADIUS = 36f
     const val SHEET_MIN_W = 600f
     const val SHEET_MIN_H = 420f
 
@@ -171,7 +177,9 @@ object TouchSchematicEngine {
 
         val preferVertical = tool == DrawTool.VOLTAGE_SOURCE ||
             tool == DrawTool.CURRENT_SOURCE ||
-            tool == DrawTool.CAPACITOR
+            tool == DrawTool.CAPACITOR ||
+            tool == DrawTool.THERMAL_CAPACITOR ||
+            tool == DrawTool.HEAT_SOURCE
 
         val (pinA, pinB) = if (snapStart != null && snapEnd != null &&
             hypot(snapStart.first.x - snapEnd.first.x, snapStart.first.y - snapEnd.first.y) >= GRID_STEP
@@ -235,7 +243,7 @@ object TouchSchematicEngine {
             circuit = nextCircuit,
             placements = nextPlacements,
             wires = wires,
-            message = "Gezeichnet: $id ($nodeA–$nodeB)",
+            message = "$id ($nodeA–$nodeB)",
             touchedComponentId = id,
         )
     }
@@ -252,13 +260,13 @@ object TouchSchematicEngine {
         rawStart: GridPoint,
         rawEnd: GridPoint,
     ): TouchEditResult {
-        val snapA = findNearestPin(rawStart, scene, radius = 34f)
-        val snapB = findNearestPin(rawEnd, scene, radius = 34f)
+        val snapA = findNearestPin(rawStart, scene, radius = WIRE_SNAP_RADIUS)
+        val snapB = findNearestPin(rawEnd, scene, radius = WIRE_SNAP_RADIUS)
         val ptA = snapA?.first ?: snapToGrid(rawStart)
         val ptB = snapB?.first ?: snapToGrid(rawEnd)
 
         if (hypot(ptA.x - ptB.x, ptA.y - ptB.y) < GRID_STEP * 0.5f) {
-            return TouchEditResult(circuit, placements, wires, "Draht zu kurz — von Pin A zu Pin B ziehen")
+            return TouchEditResult(circuit, placements, wires, "Draht zu kurz / Wire too short")
         }
 
         val netA = snapA?.second
@@ -290,12 +298,13 @@ object TouchSchematicEngine {
             updatedWires += CustomWire(mergedNet, corner, ptB)
         }
 
+        val cleanWires = deduplicateWires(updatedWires)
         val msg = if (netA != null && netB != null && netA != netB) {
-            "Verbunden: $netA ↔ $netB → $mergedNet"
+            "$netA ↔ $netB → $mergedNet"
         } else {
-            "Draht auf Netz $mergedNet"
+            "Wire → $mergedNet"
         }
-        return TouchEditResult(updatedCircuit, placements, updatedWires, msg)
+        return TouchEditResult(updatedCircuit, placements, cleanWires, msg)
     }
 
     /**
@@ -308,15 +317,156 @@ object TouchSchematicEngine {
         wires: List<CustomWire>,
         rawPt: GridPoint,
     ): TouchEditResult {
-        val snap = findNearestPin(rawPt, scene, radius = 42f)
-            ?: return TouchEditResult(circuit, placements, wires, "Pin antippen, um GND anzuschließen")
+        val snap = findNearestPin(rawPt, scene, radius = 44f)
+            ?: return TouchEditResult(circuit, placements, wires, "Pin antippen / Tap a pin for GND")
         val oldNet = snap.second
         if (oldNet == "GND") {
-            return TouchEditResult(circuit, placements, wires, "Pin liegt bereits auf GND")
+            return TouchEditResult(circuit, placements, wires, "GND")
         }
         val updatedCircuit = renameNetInCircuit(circuit, from = oldNet, to = "GND")
         val updatedWires = wires.map { if (it.net.equals(oldNet, ignoreCase = true)) it.copy(net = "GND") else it }
-        return TouchEditResult(updatedCircuit, placements, updatedWires, "Netz $oldNet → GND (Masse)")
+        return TouchEditResult(updatedCircuit, placements, updatedWires, "$oldNet → GND")
+    }
+
+    /**
+     * Snaps a raw drag translation [rawDelta] to the 40-unit CAD grid while clamping both pins
+     * inside the positive sheet (`>= GRID_STEP`).
+     */
+    fun snapMoveDelta(cur: CustomPinPlacement, rawDelta: GridPoint): GridPoint {
+        val rawDx = round(rawDelta.x / GRID_STEP) * GRID_STEP
+        val rawDy = round(rawDelta.y / GRID_STEP) * GRID_STEP
+        val minX = minOf(cur.pinA.x, cur.pinB.x)
+        val minY = minOf(cur.pinA.y, cur.pinB.y)
+        val dx = if (minX + rawDx < GRID_STEP) GRID_STEP - minX else rawDx
+        val dy = if (minY + rawDy < GRID_STEP) GRID_STEP - minY else rawDy
+        return GridPoint(dx, dy)
+    }
+
+    /**
+     * Moves [compId] by a grid-snapped translation, keeps any custom wire endpoints attached to
+     * its pins orthogonally connected, and magnetically merges nets if a moved pin lands directly
+     * onto another component's pin.
+     */
+    fun moveComponent(
+        circuit: CircuitSpec,
+        scene: SchematicScene,
+        placements: Map<String, CustomPinPlacement>,
+        wires: List<CustomWire>,
+        compId: String,
+        rawDelta: GridPoint,
+    ): TouchEditResult {
+        val cur = placements[compId] ?: scene.components.find { it.spec.id == compId }?.let {
+            CustomPinPlacement(it.pinA, it.pinB)
+        } ?: return TouchEditResult(circuit, placements, wires, compId)
+
+        val delta = snapMoveDelta(cur, rawDelta)
+        if (abs(delta.x) < 1f && abs(delta.y) < 1f) {
+            return TouchEditResult(circuit, placements, wires, compId)
+        }
+
+        val newA = GridPoint(cur.pinA.x + delta.x, cur.pinA.y + delta.y)
+        val newB = GridPoint(cur.pinB.x + delta.x, cur.pinB.y + delta.y)
+        val nextPlacements = placements + (compId to CustomPinPlacement(newA, newB))
+
+        // Rubber-band any custom wire endpoints that were sitting on cur.pinA or cur.pinB
+        val reroutedWires = mutableListOf<CustomWire>()
+        for (w in wires) {
+            val sAtA = pointsClose(w.start, cur.pinA)
+            val sAtB = pointsClose(w.start, cur.pinB)
+            val eAtA = pointsClose(w.end, cur.pinA)
+            val eAtB = pointsClose(w.end, cur.pinB)
+            val ns = when {
+                sAtA -> newA
+                sAtB -> newB
+                else -> w.start
+            }
+            val ne = when {
+                eAtA -> newA
+                eAtB -> newB
+                else -> w.end
+            }
+            if (hypot(ns.x - ne.x, ns.y - ne.y) < 1f) continue
+            if (abs(ns.x - ne.x) < 1f || abs(ns.y - ne.y) < 1f) {
+                reroutedWires += w.copy(start = ns, end = ne)
+            } else {
+                val corner = GridPoint(ne.x, ns.y)
+                reroutedWires += w.copy(start = ns, end = corner)
+                reroutedWires += w.copy(start = corner, end = ne)
+            }
+        }
+
+        // Magnetic auto-connect: if either moved pin lands directly on another component's pin, merge nets
+        var nextCircuit = circuit
+        var nextWires: List<CustomWire> = deduplicateWires(reroutedWires)
+        val otherScene = scene.copy(components = scene.components.filterNot { it.spec.id == compId })
+        val movedSpec = nextCircuit.components.find { it.id == compId }
+        val mergedNotes = mutableListOf<String>()
+
+        if (movedSpec != null) {
+            val snapPinA = findNearestPin(newA, otherScene, radius = 14f)
+            if (snapPinA != null) {
+                val curNetA = normalizeNet(nextCircuit.components.first { it.id == compId }.nodeA)
+                val targetNet = snapPinA.second
+                if (curNetA != targetNet) {
+                    val dominant = pickDominantNet(curNetA, targetNet)
+                    val victim = if (dominant == curNetA) targetNet else curNetA
+                    nextCircuit = renameNetInCircuit(nextCircuit, from = victim, to = dominant)
+                    nextWires = nextWires.map { w ->
+                        if (w.net.equals(victim, ignoreCase = true)) w.copy(net = dominant) else w
+                    }
+                    mergedNotes += "$victim→$dominant"
+                }
+            }
+            val snapPinB = findNearestPin(newB, otherScene, radius = 14f)
+            if (snapPinB != null) {
+                val curNetB = normalizeNet(nextCircuit.components.first { it.id == compId }.nodeB)
+                val targetNet = snapPinB.second
+                if (curNetB != targetNet) {
+                    val dominant = pickDominantNet(curNetB, targetNet)
+                    val victim = if (dominant == curNetB) targetNet else curNetB
+                    nextCircuit = renameNetInCircuit(nextCircuit, from = victim, to = dominant)
+                    nextWires = nextWires.map { w ->
+                        if (w.net.equals(victim, ignoreCase = true)) w.copy(net = dominant) else w
+                    }
+                    mergedNotes += "$victim→$dominant"
+                }
+            }
+        }
+
+        val suffix = if (mergedNotes.isNotEmpty()) " (${mergedNotes.joinToString(", ")})" else ""
+        return TouchEditResult(
+            circuit = nextCircuit,
+            placements = nextPlacements,
+            wires = nextWires,
+            message = "↔ $compId$suffix",
+            touchedComponentId = compId,
+        )
+    }
+
+    /**
+     * Deletes [compId] and removes any custom wire segments belonging to nets that no longer
+     * have any pins on the remaining components.
+     */
+    fun deleteComponent(
+        circuit: CircuitSpec,
+        placements: Map<String, CustomPinPlacement>,
+        wires: List<CustomWire>,
+        compId: String,
+    ): TouchEditResult {
+        val nextCircuit = circuit.copy(
+            components = circuit.components.filterNot { it.id == compId },
+        )
+        val nextPlacements = placements - compId
+        val activeNets = nextCircuit.components
+            .flatMap { listOf(normalizeNet(it.nodeA), normalizeNet(it.nodeB)) }
+            .toSet()
+        val nextWires = wires.filter { normalizeNet(it.net) in activeNets }
+        return TouchEditResult(
+            circuit = nextCircuit,
+            placements = nextPlacements,
+            wires = nextWires,
+            message = "✕ $compId",
+        )
     }
 
     /**
@@ -334,6 +484,22 @@ object TouchSchematicEngine {
         val newA = snapToGrid(GridPoint(cx + dy * 0.5f, cy - dx * 0.5f))
         val newB = snapToGrid(GridPoint(cx - dy * 0.5f, cy + dx * 0.5f))
         return placements + (compId to CustomPinPlacement(newA, newB))
+    }
+
+    private fun pointsClose(a: GridPoint, b: GridPoint, tol: Float = 2.5f): Boolean =
+        hypot(a.x - b.x, a.y - b.y) <= tol
+
+    private fun deduplicateWires(wires: List<CustomWire>): List<CustomWire> {
+        val out = mutableListOf<CustomWire>()
+        for (w in wires) {
+            if (hypot(w.start.x - w.end.x, w.start.y - w.end.y) < 1f) continue
+            val dup = out.any {
+                (pointsClose(it.start, w.start) && pointsClose(it.end, w.end)) ||
+                    (pointsClose(it.start, w.end) && pointsClose(it.end, w.start))
+            }
+            if (!dup) out += w
+        }
+        return out
     }
 
     fun renameNetInCircuit(circuit: CircuitSpec, from: String, to: String): CircuitSpec {

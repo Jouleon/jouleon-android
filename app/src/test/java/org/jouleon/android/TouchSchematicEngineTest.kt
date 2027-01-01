@@ -159,4 +159,114 @@ class TouchSchematicEngineTest {
         val vOut = sim.dc!!.nodeVoltages.first { it.name == outNet }.value
         assertEquals(6.0, vOut, 1e-4)
     }
+
+    @Test
+    fun moveComponentSnapsToGridReroutesWiresAndAutoMergesTouchingPin() {
+        var circuit = CircuitSpec("Empty Circuit", emptyList())
+        var placements = emptyMap<String, CustomPinPlacement>()
+        var wires = emptyList<CustomWire>()
+        fun scene() = SchematicLayout.layout(circuit, placements, wires)
+
+        // 1. Place V1 at (80, 120)..(80, 240) and set to DC 12 V
+        val rV = TouchSchematicEngine.placeComponent(
+            circuit, scene(), placements, wires,
+            DrawTool.VOLTAGE_SOURCE, GridPoint(80f, 120f), GridPoint(80f, 240f),
+        )
+        circuit = rV.circuit.copy(
+            components = rV.circuit.components.map {
+                if (it.id == "V1") it.copy(kind = ComponentKind.VoltageSource(SourceWaveform.Dc(12.0))) else it
+            },
+        )
+        placements = rV.placements
+        wires = rV.wires
+
+        // 2. Place R1 at (200, 120)..(320, 120) and wire V1.pinA -> R1.pinA
+        val rR1 = TouchSchematicEngine.placeComponent(
+            circuit, scene(), placements, wires,
+            DrawTool.RESISTOR, GridPoint(200f, 120f), GridPoint(320f, 120f),
+        )
+        circuit = rR1.circuit; placements = rR1.placements; wires = rR1.wires
+
+        val rW = TouchSchematicEngine.connectWire(
+            circuit, scene(), placements, wires,
+            GridPoint(80f, 120f), GridPoint(200f, 120f),
+        )
+        circuit = rW.circuit; placements = rW.placements; wires = rW.wires
+
+        // 3. Move R1 by raw delta (+38, +82) -> snaps to (+40, +80) -> (240, 200)..(360, 200)
+        val rMove = TouchSchematicEngine.moveComponent(
+            circuit, scene(), placements, wires, "R1", GridPoint(38f, 82f),
+        )
+        circuit = rMove.circuit; placements = rMove.placements; wires = rMove.wires
+        val movedR1 = requireNotNull(placements["R1"])
+        assertEquals(240f, movedR1.pinA.x, 1e-4f)
+        assertEquals(200f, movedR1.pinA.y, 1e-4f)
+        assertEquals(360f, movedR1.pinB.x, 1e-4f)
+        assertEquals(200f, movedR1.pinB.y, 1e-4f)
+        // Attached wire must now reach the moved pinA (240, 200) orthogonally (L-route => 2 segments)
+        assertTrue(
+            "Rubber-banded wire must stay attached to moved pinA (240, 200)",
+            wires.any {
+                (abs(it.end.x - 240f) < 1f && abs(it.end.y - 200f) < 1f) ||
+                    (abs(it.start.x - 240f) < 1f && abs(it.start.y - 200f) < 1f)
+            },
+        )
+
+        // 4. Place R2 detached at (440, 200)..(440, 320), ground its bottom pin, then slide R2 left by -80 onto R1.pinB (360, 200)
+        val rR2 = TouchSchematicEngine.placeComponent(
+            circuit, scene(), placements, wires,
+            DrawTool.RESISTOR, GridPoint(440f, 200f), GridPoint(440f, 320f),
+        )
+        circuit = rR2.circuit; placements = rR2.placements; wires = rR2.wires
+        val rGnd = TouchSchematicEngine.attachGround(
+            circuit, scene(), placements, wires, GridPoint(440f, 320f),
+        )
+        circuit = rGnd.circuit; placements = rGnd.placements; wires = rGnd.wires
+
+        // Before sliding, R2.nodeA != R1.nodeB
+        assertTrue(circuit.components.first { it.id == "R2" }.nodeA != circuit.components.first { it.id == "R1" }.nodeB)
+
+        val rSnapMove = TouchSchematicEngine.moveComponent(
+            circuit, scene(), placements, wires, "R2", GridPoint(-80f, 0f),
+        )
+        circuit = rSnapMove.circuit; placements = rSnapMove.placements; wires = rSnapMove.wires
+        assertEquals(
+            "Sliding R2.pinA directly onto R1.pinB must magnetically merge their nets",
+            circuit.components.first { it.id == "R1" }.nodeB,
+            circuit.components.first { it.id == "R2" }.nodeA,
+        )
+
+        // Simulate through real jouleon-core to verify moved & merged circuit gives 6.0 V
+        assertTrue(JouleonNative.isLoaded)
+        val sim = JouleonNative.simulate(SimulationRequest(circuit, AnalysisKind.Dc))
+        assertTrue("Moved circuit simulation failed: ${sim.error}", sim.ok)
+        val outNet = circuit.components.first { it.id == "R1" }.nodeB
+        assertEquals(6.0, sim.dc!!.nodeVoltages.first { it.name == outNet }.value, 1e-4)
+    }
+
+    @Test
+    fun deleteComponentRemovesOrphanWires() {
+        var circuit = CircuitSpec("Empty Circuit", emptyList())
+        var placements = emptyMap<String, CustomPinPlacement>()
+        var wires = emptyList<CustomWire>()
+        fun scene() = SchematicLayout.layout(circuit, placements, wires)
+
+        val r1 = TouchSchematicEngine.placeComponent(
+            circuit, scene(), placements, wires,
+            DrawTool.RESISTOR, GridPoint(80f, 120f), GridPoint(200f, 120f),
+        )
+        circuit = r1.circuit; placements = r1.placements; wires = r1.wires
+
+        val rW = TouchSchematicEngine.connectWire(
+            circuit, scene(), placements, wires,
+            GridPoint(200f, 120f), GridPoint(320f, 120f),
+        )
+        circuit = rW.circuit; placements = rW.placements; wires = rW.wires
+        assertTrue(wires.isNotEmpty())
+
+        val del = TouchSchematicEngine.deleteComponent(circuit, placements, wires, "R1")
+        assertTrue(del.circuit.components.isEmpty())
+        assertTrue(del.placements.isEmpty())
+        assertTrue("Orphan wires of deleted net must be cleaned up", del.wires.isEmpty())
+    }
 }

@@ -93,6 +93,7 @@ data class AppStrings(
     val btnDone: String,
     val btnNewCd: String,
     val btnDrawCd: String,
+    val btnResetViewCd: String,
     val emptyDrawHint: String,
     val emptyViewHint: String,
     // Component Edit Dialog
@@ -212,6 +213,7 @@ data class AppStrings(
             btnDone = "FERTIG",
             btnNewCd = "Neues leeres Schema",
             btnDrawCd = "Per Finger zeichnen",
+            btnResetViewCd = "Ansicht zentrieren (Zoom zurücksetzen)",
             emptyDrawHint = "FINGER-MODUS: BAUTEIL OBEN WÄHLEN & HIER ZIEHEN ODER TIPPEN",
             emptyViewHint = "LEERES SCHEMA — TIPPE „ZEICHNEN“ ODER SPRICH „TIEFPASS 1 KHZ“",
             editTitle = { id -> "$id bearbeiten" },
@@ -325,6 +327,7 @@ data class AppStrings(
             btnDone = "DONE",
             btnNewCd = "New empty schematic",
             btnDrawCd = "Draw with finger",
+            btnResetViewCd = "Reset zoom and pan",
             emptyDrawHint = "DRAW MODE: PICK A PART ABOVE & DRAG OR TAP HERE",
             emptyViewHint = "EMPTY SCHEMATIC — TAP “DRAW” OR SAY “LOW-PASS 1 KHZ”",
             editTitle = { id -> "Edit $id" },
