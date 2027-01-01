@@ -29,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,16 +82,12 @@ fun SignalPlotter(
     onToggleLossesPanel: (() -> Unit)? = null,
     junctionTempC: Double = 25.0,
     onSelectJunctionTemp: ((Double) -> Unit)? = null,
+    onExplain: (articles: List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val s = LocalAppStrings.current
     val losses = simulation?.transient?.semiconductorLosses
     val articles = calculationArticles(simulation, showLossesPanel)
-    var showArticles by rememberSaveable { mutableStateOf(false) }
-
-    if (showArticles) {
-        EncyclopediaDialog(steps = articles, onDismiss = { showArticles = false })
-    }
 
     Column(
         modifier = modifier
@@ -175,7 +170,7 @@ fun SignalPlotter(
                                 .clip(RoundedCornerShape(7.dp))
                                 .background(CyberPalette.PanelElevated)
                                 .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
-                                .clickable { showArticles = true }
+                                .clickable { onExplain(articles) }
                                 .padding(horizontal = 10.dp, vertical = 3.dp)
                                 .size(15.dp),
                         )
