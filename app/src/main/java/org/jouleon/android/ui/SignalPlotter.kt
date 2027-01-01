@@ -53,6 +53,7 @@ import org.jouleon.android.bridge.SiFormat
 import org.jouleon.android.bridge.SignalSeries
 import org.jouleon.android.bridge.SimulationResponse
 import org.jouleon.android.bridge.TransientOutput
+import org.jouleon.android.encyclopedia.calculationArticles
 import org.jouleon.android.ui.theme.CyberPalette
 import kotlin.math.abs
 import kotlin.math.log10
@@ -60,6 +61,7 @@ import kotlin.math.log10
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.OpenInFull
@@ -80,17 +82,19 @@ fun SignalPlotter(
     onToggleLossesPanel: (() -> Unit)? = null,
     junctionTempC: Double = 25.0,
     onSelectJunctionTemp: ((Double) -> Unit)? = null,
+    onExplain: (articles: List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val s = LocalAppStrings.current
     val losses = simulation?.transient?.semiconductorLosses
+    val articles = calculationArticles(simulation, showLossesPanel)
 
     Column(
         modifier = modifier
             .background(CyberPalette.PanelSurface)
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        if (onTogglePlotFullscreen != null || losses != null) {
+        if (onTogglePlotFullscreen != null || losses != null || articles.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -154,6 +158,22 @@ fun SignalPlotter(
                                 maxLines = 1,
                             )
                         }
+                    }
+
+                    if (articles.isNotEmpty()) {
+                        // Explains the calculation behind what is shown.
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                            contentDescription = s.encyclopediaOpen,
+                            tint = CyberPalette.NeonCyan,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(CyberPalette.PanelElevated)
+                                .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                .clickable { onExplain(articles) }
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                .size(15.dp),
+                        )
                     }
 
                     if (onTogglePlotFullscreen != null) {

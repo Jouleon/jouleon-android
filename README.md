@@ -10,6 +10,7 @@ Slim, voice-first Android circuit, closed-loop PI controller & electro-thermal s
   - **Schematic Viewer** (`SchematicCanvas`): deterministic orthogonal auto-layout, rounded futuristic symbols for all 16 electrical, control, and thermal components, pan/zoom, live node voltage & thermal telemetry, and tap-to-probe.
   - **Oscilloscope, Bode Plotter & Loss/Thermal Panel** (`SignalPlotter`): multi-trace transient waveforms (including closed-loop `D(Q1)` duty cycle), interactive touch crosshair cursor + RMS/Min/Max telemetry, AC Bode plots, and coupled semiconductor losses & junction/node temperatures.
   - **Voice-First HUD** (`VoiceHudOverlay`) & **16-Component Help Catalog** (`HelpSheet`).
+  - **Encyclopedia** (`EncyclopediaDialog`): the book symbol above a result explains the calculation that was made, in German and English and without a network. Texts: [jouleon-encyclopedia](https://github.com/jouleon/jouleon-encyclopedia).
 
 ## Build & Verification
 

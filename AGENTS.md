@@ -18,6 +18,10 @@ electro-thermal simulator powered by `jouleon-core` (Rust JNI) and on-device Gem
 - **Git workflow & author:** Never push directly to `main`. Every change goes through a feature
   branch (`agent/<slug>`) and a Pull Request on GitHub. Commits authored by the coding agent
   use `Antigravity <antigravity@jouleon.org>` as author.
+- **Explanations of the calculations:** The book symbol opens articles from
+  jouleon/jouleon-encyclopedia. `app/src/main/assets/encyclopedia.json` is a copy of its bundle,
+  written by `scripts/encyclopedia.sh` (`--check` compares) and never edited here.
+  `calculationArticles` in `encyclopedia/Encyclopedia.kt` picks the articles of a result.
 - **Checks:** `scripts/check.sh` runs Rust fmt/clippy/tests, cross-compiles `libjouleon_android_core.so`,
   and runs Gradle unit tests + `assembleDebug`.
 

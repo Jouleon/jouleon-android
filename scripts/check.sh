@@ -5,6 +5,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 step() { printf '\n==> %s\n' "$*"; }
 
+# CI checks out this repository alone; there the copy is not compared.
+if [[ -d "$ROOT/../jouleon-encyclopedia" ]]; then
+  step "scripts/encyclopedia.sh --check (copy of the articles)"
+  bash "$ROOT/scripts/encyclopedia.sh" --check
+fi
+
 step "cargo fmt --check"
 (cd "$ROOT/rust/jouleon-android-core" && cargo fmt --all --check)
 
