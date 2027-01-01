@@ -26,6 +26,7 @@ pub fn simulate_json(request_json: &str) -> String {
                 dc: None,
                 transient: None,
                 ac: None,
+                component_currents: Vec::new(),
                 diagnostics: None,
             };
             return serde_json::to_string(&err)
@@ -112,6 +113,7 @@ pub extern "system" fn Java_org_jouleon_android_bridge_JouleonNative_simulateJso
             dc: None,
             transient: None,
             ac: None,
+            component_currents: Vec::new(),
             diagnostics: None,
         })
         .unwrap_or_default(),
@@ -848,5 +850,153 @@ mod tests {
             analysis: AnalysisKind::Dc,
         });
         assert!(!resp.ok, "temperatures below -273.15 °C must be refused");
+    }
+
+    fn part(id: &str, kind: ComponentKind, a: &str, b: &str) -> ComponentSpec {
+        ComponentSpec {
+            id: id.into(),
+            kind,
+            node_a: a.into(),
+            node_b: b.into(),
+            node_c: None,
+            node_d: None,
+        }
+    }
+
+    fn slices<'a>(resp: &'a model::SimulationResponse, id: &str) -> &'a [f64] {
+        &resp
+            .component_currents
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("no current of {id}"))
+            .slices_a
+    }
+
+    /// Divider of 1 kΩ and 2 kΩ at 6 V: 2 mA through both resistors by Ohm's law, and the same
+    /// current back through the source from its minus to its plus pin.
+    #[test]
+    fn dc_component_currents_match_ohms_law() {
+        let resp = sim::run_simulation(&SimulationRequest {
+            circuit: model::CircuitSpec {
+                name: "divider".into(),
+                components: vec![
+                    part(
+                        "V1",
+                        ComponentKind::VoltageSource {
+                            waveform: model::SourceWaveform::Dc { value: 6.0 },
+                        },
+                        "IN",
+                        "GND",
+                    ),
+                    part("R1", ComponentKind::Resistor { r: 1e3 }, "IN", "OUT"),
+                    part("R2", ComponentKind::Resistor { r: 2e3 }, "GND", "OUT"),
+                ],
+            },
+            analysis: AnalysisKind::Dc,
+        });
+        assert!(resp.ok, "{:?}", resp.error);
+        // R2 is drawn from ground to OUT, so its current counts negative.
+        for (id, expected) in [("V1", -2e-3), ("R1", 2e-3), ("R2", -2e-3)] {
+            let i = slices(&resp, id);
+            assert_eq!(i.len(), 1);
+            assert!((i[0] - expected).abs() < 1e-8, "{id}: {} A", i[0]);
+        }
+    }
+
+    /// The mean of each slice is the charge in it over its length. For an RC step the charge is
+    /// C·V·(exp(−t₀/RC) − exp(−t₁/RC)).
+    #[test]
+    fn rc_slice_currents_match_the_charge_of_the_capacitor() {
+        let (r, c, v): (f64, f64, f64) = (1e3, 1e-6, 5.0);
+        let (tau, t_stop) = (r * c, 3.0 * r * c);
+        let resp = sim::run_simulation(&SimulationRequest {
+            circuit: model::CircuitSpec {
+                name: "rc".into(),
+                components: vec![
+                    part(
+                        "V1",
+                        ComponentKind::VoltageSource {
+                            waveform: model::SourceWaveform::Dc { value: v },
+                        },
+                        "IN",
+                        "GND",
+                    ),
+                    part("R1", ComponentKind::Resistor { r }, "IN", "OUT"),
+                    part("C1", ComponentKind::Capacitor { c, v0: 0.0 }, "OUT", "GND"),
+                ],
+            },
+            analysis: AnalysisKind::Transient {
+                t_stop,
+                max_points: 600,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        });
+        assert!(resp.ok, "{:?}", resp.error);
+        let i = slices(&resp, "C1");
+        let width = t_stop / i.len() as f64;
+        for (k, &mean) in i.iter().enumerate() {
+            let t0 = k as f64 * width;
+            let charge = c * v * ((-t0 / tau).exp() - (-(t0 + width) / tau).exp());
+            let expected = charge / width;
+            assert!(
+                (mean - expected).abs() < 1e-3 * v / r,
+                "slice {k}: {mean} A, expected {expected} A"
+            );
+        }
+    }
+
+    /// Kirchhoff's current law at every net of the switching and op-amp templates, with the body
+    /// diode counted in its MOSFET: what the components carry to a net leaves it again.
+    #[test]
+    fn component_currents_balance_at_every_net() {
+        for name in ["buck", "buck_regulated", "rectifier", "opamp", "rc_lowpass"] {
+            let tpl = templates::build_template(&TemplateRequest {
+                template: name.into(),
+                param_a: None,
+                param_b: None,
+                f_sw: None,
+            });
+            assert!(tpl.ok, "{name}: {:?}", tpl.error);
+            let circuit = tpl.circuit.unwrap();
+            let resp = sim::run_simulation(&SimulationRequest {
+                circuit: circuit.clone(),
+                analysis: AnalysisKind::Transient {
+                    t_stop: 2e-3,
+                    max_points: 600,
+                    use_dc_initial: false,
+                    t_j_c: 25.0,
+                },
+            });
+            assert!(resp.ok, "{name}: {:?}", resp.error);
+            let mut nets: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+            let mut largest = 0.0_f64;
+            for comp in circuit
+                .components
+                .iter()
+                .filter(|c| !c.kind.is_non_electrical())
+            {
+                let i = slices(&resp, &comp.id);
+                assert_eq!(i.len(), 96);
+                for (net, sign) in [(&comp.node_a, -1.0), (&comp.node_b, 1.0)] {
+                    let sum = nets
+                        .entry(net.clone())
+                        .or_insert_with(|| vec![0.0; i.len()]);
+                    for (s, x) in sum.iter_mut().zip(i) {
+                        *s += sign * x;
+                        largest = largest.max(x.abs());
+                    }
+                }
+            }
+            assert!(largest > 1e-6, "{name}: no current at all");
+            for (net, sum) in nets {
+                for s in sum {
+                    assert!(
+                        s.abs() < 1e-6 * largest,
+                        "{name}, {net}: {s} A of {largest} A"
+                    );
+                }
+            }
+        }
     }
 }

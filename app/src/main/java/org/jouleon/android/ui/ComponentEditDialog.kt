@@ -59,8 +59,8 @@ fun ComponentEditDialog(
 
     var valueText by remember(component.id) { mutableStateOf(initialText) }
     var selectedUnitIdx by remember(component.id) { mutableStateOf(initialUnitIdx) }
-    var nodeAText by remember(component.id) { mutableStateOf(component.nodeA) }
-    var nodeBText by remember(component.id) { mutableStateOf(component.nodeB) }
+    var nodeAText by remember(component.id, component.nodeA) { mutableStateOf(component.nodeA) }
+    var nodeBText by remember(component.id, component.nodeB) { mutableStateOf(component.nodeB) }
     var waveformKind by remember(component.id) {
         mutableStateOf(
             when (val k = component.kind) {

@@ -422,6 +422,18 @@ object SchematicLayout {
             }
         }
 
+        // A pin or wire end on the middle of a wire of its net is connected there: show it.
+        fun key(net: String) = net.removePrefix("CTRL:")
+        val ends = netPins.flatMap { (net, pts) -> pts.map { key(net) to it } } +
+            customWires.flatMap { listOf(key(it.net) to it.start, key(it.net) to it.end) }
+        for ((net, pt) in ends) {
+            val onWire = customWires.any {
+                key(it.net) == net &&
+                    WireRouter.onSegment(pt, it.start, it.end) && !isNear(pt, it.start) && !isNear(pt, it.end)
+            }
+            if (onWire && addedJunc.add("${pt.x.toInt()}_${pt.y.toInt()}")) junctions += pt
+        }
+
         for ((net, pts) in netPins) {
             if (pts.isEmpty()) continue
             val distinct = pts.distinctBy { "${it.x.toInt()}_${it.y.toInt()}" }
@@ -448,6 +460,8 @@ object SchematicLayout {
             height = max(TouchSchematicEngine.SHEET_MIN_H, maxPinY + 100f),
         )
     }
+
+    private fun isNear(a: GridPoint, b: GridPoint): Boolean = kotlin.math.hypot(a.x - b.x, a.y - b.y) <= 2.5f
 
     private fun normalizeNet(raw: String): String {
         val t = raw.trim().uppercase()
