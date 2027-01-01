@@ -202,9 +202,10 @@ fun SchematicCanvas(
                         val startFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve)
                         val downPos = down.position
                         val downScene = startFit.toScene(downPos)
-                        val hitCompAtDown = findHitComponent(downPos, scene, startFit)
+                        val hitCompAtDown = findHitComponent(downPos, scene, startFit, minDistPx = 24.dp.toPx())
 
                         var isMultiTouch = false
+                        var isCancelled = false
                         var movedPastSlop = false
                         var activeMoveId: String? = null
                         var activeMoveDelta: GridPoint? = null
@@ -214,7 +215,11 @@ fun SchematicCanvas(
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) break
+                            if (pressed.isEmpty()) {
+                                // The system took the gesture over (e.g. back swipe from the edge): change nothing.
+                                isCancelled = event.changes.any { it.isConsumed }
+                                break
+                            }
 
                             if (pressed.size >= 2) {
                                 // 2-finger pinch-zoom & pan ALWAYS active (View mode AND every Editor tool)
@@ -301,7 +306,7 @@ fun SchematicCanvas(
                         dragStartScene = null
                         dragCurrentScene = null
 
-                        if (isMultiTouch) {
+                        if (isMultiTouch || isCancelled) {
                             return@awaitEachGesture
                         }
 
@@ -492,45 +497,26 @@ fun SchematicCanvas(
             if (isDrawMode && activeMoveId != null && activeDelta != null) {
                 val movingComp = scene.components.find { it.spec.id == activeMoveId }
                 if (movingComp != null) {
-                    val curPlacement = CustomPinPlacement(movingComp.pinA, movingComp.pinB)
-                    val snappedDelta = TouchSchematicEngine.snapMoveDelta(curPlacement, activeDelta)
-                    val newA = GridPoint(movingComp.pinA.x + snappedDelta.x, movingComp.pinA.y + snappedDelta.y)
-                    val newB = GridPoint(movingComp.pinB.x + snappedDelta.x, movingComp.pinB.y + snappedDelta.y)
+                    val target = TouchSchematicEngine.movedPlacement(scene, activeMoveId, activeDelta)
+                        ?: CustomPinPlacement(movingComp.pinA, movingComp.pinB)
+                    val newA = target.pinA
+                    val newB = target.pinB
                     val sA = fit.toScreen(newA)
                     val sB = fit.toScreen(newB)
 
-                    // Rubber-band attached wire endpoints orthogonally
+                    // Preview of the wires that the move adds or changes, from the same rule as the move itself
                     val dashEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f))
-                    for (w in scene.wires) {
-                        val sAtA = hypot(w.start.x - movingComp.pinA.x, w.start.y - movingComp.pinA.y) <= 2.5f
-                        val sAtB = hypot(w.start.x - movingComp.pinB.x, w.start.y - movingComp.pinB.y) <= 2.5f
-                        val eAtA = hypot(w.end.x - movingComp.pinA.x, w.end.y - movingComp.pinA.y) <= 2.5f
-                        val eAtB = hypot(w.end.x - movingComp.pinB.x, w.end.y - movingComp.pinB.y) <= 2.5f
-                        if (sAtA || sAtB || eAtA || eAtB) {
-                            val ns = when {
-                                sAtA -> newA
-                                sAtB -> newB
-                                else -> w.start
-                            }
-                            val ne = when {
-                                eAtA -> newA
-                                eAtB -> newB
-                                else -> w.end
-                            }
-                            val p1 = fit.toScreen(ns)
-                            val p2 = fit.toScreen(ne)
-                            val corner = Offset(p2.x, p1.y)
-                            val wirePath = Path().apply {
-                                moveTo(p1.x, p1.y)
-                                lineTo(corner.x, corner.y)
-                                lineTo(p2.x, p2.y)
-                            }
-                            drawPath(
-                                path = wirePath,
-                                color = CyberPalette.PlasmaAmber.copy(alpha = 0.85f),
-                                style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dashEffect),
-                            )
-                        }
+                    val drawn = scene.wires.map { CustomWire(it.net, it.start, it.end) }.toSet()
+                    for (w in TouchSchematicEngine.rerouteWires(scene, activeMoveId, target)) {
+                        if (w in drawn) continue
+                        drawLine(
+                            color = CyberPalette.PlasmaAmber.copy(alpha = 0.85f),
+                            start = fit.toScreen(w.start),
+                            end = fit.toScreen(w.end),
+                            strokeWidth = 2.6f,
+                            cap = StrokeCap.Round,
+                            pathEffect = dashEffect,
+                        )
                     }
 
                     val moveAccent = when {
@@ -549,9 +535,8 @@ fun SchematicCanvas(
                     )
 
                     // Magnetic auto-connect halo when a moved pin lands onto another component's pin
-                    val otherScene = scene.copy(components = scene.components.filterNot { it.spec.id == activeMoveId })
                     for ((pinGrid, pinScreen) in listOf(newA to sA, newB to sB)) {
-                        val willMerge = TouchSchematicEngine.findNearestPin(pinGrid, otherScene, radius = 14f) != null
+                        val willMerge = TouchSchematicEngine.mergeTarget(scene, activeMoveId, pinGrid) != null
                         val ringColor = if (willMerge) CyberPalette.MatrixEmerald else moveAccent
                         drawCircle(
                             color = ringColor.copy(alpha = if (willMerge) 0.32f else 0.16f),
@@ -1111,8 +1096,9 @@ private fun findHitComponent(
     tap: Offset,
     scene: SchematicScene,
     fit: FitTransform,
+    minDistPx: Float,
 ): PlacedComponent? {
-    val maxDistPx = maxOf(44f, 26f * fit.scale)
+    val maxDistPx = maxOf(minDistPx, 26f * fit.scale)
     return scene.components.minByOrNull { comp ->
         pointToSegmentDistance(tap, fit.toScreen(comp.pinA), fit.toScreen(comp.pinB))
     }?.takeIf { comp ->
