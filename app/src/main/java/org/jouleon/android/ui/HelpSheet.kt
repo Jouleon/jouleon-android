@@ -130,7 +130,7 @@ private val HELP_GROUPS_DE = listOf(
     ),
     CommandGroup(
         title = "3. Simulation, Verluste & Temperatur",
-        description = "Alle Berechnungen (Transiente, PI-Regelung, AC-Bode, DC, Verluste & Temperaturen) laufen lokal in jouleon-core. Die Punkte auf den Leitungen zeigen den berechneten Strom (technische Richtung, Plus nach Minus): je größer der Strom, desto schneller. Ein Durchlauf spielt die simulierte Zeit in 8 Sekunden ab, ohne Strom gibt es keine Punkte:",
+        description = "Alle Berechnungen (Transiente, PI-Regelung, AC-Bode, DC, Verluste & Temperaturen) laufen lokal in jouleon-core. Die Punkte auf den Leitungen zeigen den berechneten Strom (technische Richtung, Plus nach Minus): je größer der Strom, desto schneller. Ein Durchlauf spielt die simulierte Zeit in 8 Sekunden ab, sehr kleine Ströme (unter etwa 1 % des größten) werden nicht gezeigt:",
         examples = listOf(
             "Simuliere 10 Millisekunden",
             "Zeige Bode-Diagramm",
@@ -188,7 +188,7 @@ private val HELP_GROUPS_EN = listOf(
     ),
     CommandGroup(
         title = "3. Simulation, Losses & Temperature",
-        description = "All physics (transient, PI control, AC Bode, DC, losses & temperatures) runs locally inside jouleon-core. The dots on the wires show the calculated current (conventional direction, plus to minus): the larger the current, the faster they run. One pass plays the simulated time in 8 seconds, and without current there are no dots:",
+        description = "All physics (transient, PI control, AC Bode, DC, losses & temperatures) runs locally inside jouleon-core. The dots on the wires show the calculated current (conventional direction, plus to minus): the larger the current, the faster they run. One pass plays the simulated time in 8 seconds, and very small currents (below about 1 % of the largest) are not shown:",
         examples = listOf(
             "Simulate 10 ms",
             "Bode plot",

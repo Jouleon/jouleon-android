@@ -220,8 +220,11 @@ class TouchEditorMoveTest {
         val moved = TouchSchematicEngine.moveComponent(
             circuit, scene, placements, wires, "RTH2", GridPoint(rth1.x - rth2.x, rth1.y - rth2.y),
         )
+        // The move used to go ahead without joining the nodes. Then the pins lay on each other as if
+        // they were connected, so the move is refused now.
         assertEquals(circuit, moved.circuit)
-        assertTrue(moved.placements != placements)
+        assertEquals(placements, moved.placements)
+        assertTrue(moved.message, moved.refused)
     }
 
     @Test
@@ -238,7 +241,6 @@ class TouchEditorMoveTest {
     @Test
     fun aPinOnTheMiddleOfAWireJoinsItsNet() {
         // R1 - wire - R2 on y = 120, and a loose R3 below.
-        fun r(id: String, a: String, b: String) = ComponentSpec(id, ComponentKind.Resistor(1e3), a, b)
         val start = Sheet(
             CircuitSpec("t", listOf(r("R1", "IN", "OUT"), r("R2", "OUT", "N1"), r("R3", "N2", "N3"))),
             mapOf(
@@ -336,6 +338,91 @@ class TouchEditorMoveTest {
         val placed = start.place(DrawTool.CAPACITOR, start.pin("V1.B")).circuit.components.last()
         assertEquals("GND", placed.nodeA)
         assertTrue(placed.nodeB, placed.nodeB != "GND")
+    }
+
+    private fun r(id: String, a: String, b: String) = ComponentSpec(id, ComponentKind.Resistor(1e3), a, b)
+    private fun rth(id: String, a: String, b: String) = ComponentSpec(id, ComponentKind.ThermalResistor(1.0), a, b)
+    private fun at(x1: Int, y1: Int, x2: Int, y2: Int) =
+        CustomPinPlacement(GridPoint(x1.toFloat(), y1.toFloat()), GridPoint(x2.toFloat(), y2.toFloat()))
+
+    @Test
+    fun aSenseLineOnAnElectricalWireIsNotItsDuplicate() {
+        val wire = CustomWire("OUT", GridPoint(200f, 120f), GridPoint(400f, 120f))
+        val start = Sheet(
+            CircuitSpec("t", listOf(r("R1", "IN", "OUT"), r("R2", "OUT", "N1"), r("R3", "N2", "N3"))),
+            mapOf("R1" to at(80, 120, 200, 120), "R2" to at(400, 120, 520, 120), "R3" to at(80, 320, 200, 320)),
+            listOf(wire.copy(net = "CTRL:OUT"), wire),
+        )
+        val moved = start.after(start.move("R3", 40f, 40f))
+        assertTrue("${moved.wires}", wire in moved.wires)
+    }
+
+    @Test
+    fun movingAThermalPartLeavesTheElectricalWireBelowIt() {
+        val wire = CustomWire("OUT", GridPoint(200f, 120f), GridPoint(400f, 120f))
+        val start = Sheet(
+            CircuitSpec("t", listOf(r("R1", "IN", "OUT"), r("R2", "OUT", "N1"), rth("RTH1", "HS", "TAMB"))),
+            mapOf("R1" to at(80, 120, 200, 120), "R2" to at(400, 120, 520, 120), "RTH1" to at(400, 120, 400, 240)),
+            listOf(wire),
+        )
+        assertEquals(listOf(wire), start.after(start.move("RTH1", 0f, 120f)).wires)
+        val deleted = TouchSchematicEngine.deleteComponent(start.circuit, start.placements, start.wires, "RTH1")
+        assertEquals(listOf(wire), deleted.wires)
+    }
+
+    @Test
+    fun aControllerThatReadsAnotherNetLosesItsOldSenseLine() {
+        val ctrl = ComponentSpec("CTRL1", ComponentKind.PiController(vRef = 12.0, targetGate = "Q1"), "N9", "Q1")
+        val start = Sheet(
+            CircuitSpec("t", listOf(r("R1", "IN", "OUT"), ctrl)),
+            mapOf("R1" to at(80, 120, 200, 120), "CTRL1" to at(200, 320, 320, 320)),
+            emptyList(),
+        )
+        val out = start.after(start.wire(start.pin("CTRL1.A"), start.pin("R1.B")))
+        assertEquals(setOf("CTRL:OUT"), out.wires.map { it.net }.toSet())
+        val input = out.after(out.wire(out.pin("CTRL1.A"), out.pin("R1.A")))
+        assertEquals("IN", input.circuit.components.last().nodeA)
+        assertEquals(setOf("CTRL:IN"), input.wires.map { it.net }.toSet())
+    }
+
+    @Test
+    fun theAmbientJoinsTheNodeItIsPlacedOn() {
+        val start = Sheet(
+            CircuitSpec("t", listOf(r("Q1", "IN", "OUT"), rth("RTH1", "Q1", "HS"))),
+            mapOf("Q1" to at(80, 120, 200, 120), "RTH1" to at(80, 320, 200, 320)),
+            emptyList(),
+        )
+        val placed = start.place(DrawTool.THERMAL_AMBIENT, start.pin("RTH1.B"))
+        assertEquals("TAMB", placed.circuit.components.first { it.id == "RTH1" }.nodeB)
+        assertEquals("TAMB", placed.circuit.components.last().nodeA)
+        assertTrue("Q1 is a junction", start.place(DrawTool.THERMAL_AMBIENT, start.pin("RTH1.A")).refused)
+        // A heat source between two nodes keeps both.
+        val heat = start.place(DrawTool.HEAT_SOURCE, GridPoint(80f, 440f), start.pin("RTH1.B"))
+        assertEquals("HS", heat.circuit.components.last().nodeB)
+    }
+
+    @Test
+    fun aPartNeverCoversAnotherOne() {
+        val start = sheet("rc_lowpass")
+        val placed = start.place(DrawTool.RESISTOR, start.pin("C1.A"), start.pin("C1.B"))
+        assertTrue(placed.refused)
+        assertEquals(start.circuit, placed.circuit)
+    }
+
+    @Test
+    fun aThermalPinDoesNotRestOnANodeItCannotJoin() {
+        val start = Sheet(
+            CircuitSpec(
+                "t",
+                listOf(r("Q1", "IN", "OUT"), r("Q2", "OUT", "GND"), rth("RTH1", "Q1", "HS"), rth("RTH2", "Q2", "HS2")),
+            ),
+            mapOf(
+                "Q1" to at(80, 120, 200, 120), "Q2" to at(200, 120, 320, 120),
+                "RTH1" to at(80, 320, 200, 320), "RTH2" to at(80, 440, 80, 560),
+            ),
+            emptyList(),
+        )
+        assertTrue(start.move("RTH2", 0f, -120f).refused)
     }
 
     @Test

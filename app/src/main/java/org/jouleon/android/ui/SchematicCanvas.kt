@@ -94,6 +94,7 @@ import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /**
  * Interactive holographic schematic viewer & finger-touch CAD editor.
@@ -547,7 +548,7 @@ fun SchematicCanvas(
             if (isDrawMode && plan != null && movingComp != null) {
                 drawWirePreview(plan.wires.filterNot { TouchSchematicEngine.isDrawn(scene, it) }, fit, CyberPalette.PlasmaAmber)
                 val accent = when {
-                    plan.shorted != null -> CyberPalette.ErrorRed
+                    plan.refusal != null -> CyberPalette.ErrorRed
                     movingComp.spec.kind.isControl() -> CyberPalette.MatrixEmerald
                     movingComp.spec.kind.isThermal() -> CyberPalette.NeonMagenta
                     else -> CyberPalette.NeonCyan
@@ -555,8 +556,8 @@ fun SchematicCanvas(
                 val sA = fit.toScreen(plan.placement.pinA)
                 val sB = fit.toScreen(plan.placement.pinB)
                 drawComponentSymbol(movingComp.spec.kind, sA, sB, fit.scale, accent, isProbed = true, pulsePhase = pulsePhase)
-                drawPinHalo(sA, plan.joinsA && plan.shorted == null, accent)
-                drawPinHalo(sB, plan.joinsB && plan.shorted == null, accent)
+                drawPinHalo(sA, plan.joinsA && plan.refusal == null, accent)
+                drawPinHalo(sB, plan.joinsB && plan.refusal == null, accent)
             }
 
             // 5b. Live preview under the user's finger while drawing a wire
@@ -579,7 +580,9 @@ fun SchematicCanvas(
                 val placement = TouchSchematicEngine.placementFor(scene, selectedTool, startSc, endSc)
                 val sA = fit.toScreen(placement.pinA)
                 val sB = fit.toScreen(placement.pinB)
+                val isCovered = TouchSchematicEngine.coveredPart(scene, placement, null) != null
                 val accent = when {
+                    isCovered -> CyberPalette.ErrorRed
                     selectedTool.isControl -> CyberPalette.MatrixEmerald
                     selectedTool.isThermal -> CyberPalette.NeonMagenta
                     else -> CyberPalette.NeonCyan
@@ -588,8 +591,8 @@ fun SchematicCanvas(
                     previewKindForTool(selectedTool), sA, sB, fit.scale, accent.copy(alpha = 0.85f),
                     isProbed = true, pulsePhase = pulsePhase,
                 )
-                drawPinHalo(sA, TouchSchematicEngine.netAt(scene, selectedTool, placement.pinA, isPinA = true) != null, accent)
-                drawPinHalo(sB, TouchSchematicEngine.netAt(scene, selectedTool, placement.pinB, isPinA = false) != null, accent)
+                drawPinHalo(sA, !isCovered && TouchSchematicEngine.netAt(scene, selectedTool, placement.pinA, isPinA = true) != null, accent)
+                drawPinHalo(sB, !isCovered && TouchSchematicEngine.netAt(scene, selectedTool, placement.pinB, isPinA = false) != null, accent)
             }
         }
 
@@ -867,7 +870,7 @@ private fun DrawScope.drawCurrentDots(flow: WireFlow, fit: FitTransform, replay:
         if (alpha == 0f) continue
         val way = if (isSteady) {
             // A whole number of spacings per pass, so that a steady current runs on without a jump.
-            (speed * stepPx / spacing).roundToInt() * spacing * replay
+            (abs(speed) * stepPx / spacing).roundToInt().coerceAtLeast(1) * sign(speed) * spacing * replay
         } else {
             (seg.way[k] - speed * (1f - (at - k))) * stepPx
         }

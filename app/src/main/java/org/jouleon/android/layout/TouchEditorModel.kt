@@ -250,6 +250,8 @@ object TouchSchematicEngine {
 
     /** Domain whose nets pin A or B of a new part with [tool] can join; `null` if it joins none. */
     private fun joinDomain(tool: DrawTool, isPinA: Boolean): NetDomain? = when {
+        // Their pin B is the ambient or ground by definition.
+        !isPinA && tool in listOf(DrawTool.THERMAL_AMBIENT, DrawTool.FIXED_TEMP, DrawTool.DEVICE_HEAT) -> null
         tool.isThermal -> NetDomain.THERMAL
         // A controller reads the voltage at pin A. Pin B is the name of the switch it drives.
         tool.isControl -> if (isPinA) NetDomain.ELECTRICAL else null
@@ -358,9 +360,19 @@ object TouchSchematicEngine {
         rawEnd: GridPoint,
     ): TouchEditResult {
         if (!tool.isComponent) return TouchEditResult(circuit, placements, wires, "Kein Bauteil gewählt")
+        fun refused(message: String) = TouchEditResult(circuit, placements, wires, message, refused = true)
         val placement = placementFor(scene, tool, rawStart, rawEnd)
+        coveredPart(scene, placement, null)?.let { return refused(coveredMessage(it)) }
         val netA = netAt(scene, tool, placement.pinA, isPinA = true)
         val netB = netAt(scene, tool, placement.pinB, isPinA = false)
+
+        if (tool == DrawTool.THERMAL_AMBIENT && netA != null && netA !in AMBIENT_NODES) {
+            // The node it is placed on becomes the ambient.
+            val join = joinNets(circuit, wires, "TAMB", netA, NetDomain.THERMAL)
+                ?: return refused("$netA ist eine Sperrschicht / $netA is a junction")
+            val named = SchematicLayout.layout(join.circuit, placements, join.wires)
+            return placeComponent(join.circuit, named, placements, join.wires, tool, rawStart, rawEnd)
+        }
 
         val usedNets = usedNets(circuit, wires).toMutableSet()
         val id = nextComponentId(tool, circuit)
@@ -376,7 +388,7 @@ object TouchSchematicEngine {
             }
             tool == DrawTool.THERMAL_AMBIENT -> "TAMB" to "GND"
             tool == DrawTool.FIXED_TEMP -> (netA ?: "CP") to "TAMB"
-            tool == DrawTool.HEAT_SOURCE || tool == DrawTool.DEVICE_HEAT -> (netA ?: "HS") to "TAMB"
+            tool == DrawTool.HEAT_SOURCE || tool == DrawTool.DEVICE_HEAT -> (netA ?: "HS") to (netB ?: "TAMB")
             tool == DrawTool.THERMAL_RESISTOR || tool == DrawTool.THERMAL_CAPACITOR -> {
                 val a = netA ?: circuit.components.firstOrNull {
                     it.kind is ComponentKind.Mosfet || it.kind is ComponentKind.Diode
@@ -481,6 +493,10 @@ object TouchSchematicEngine {
             nextCircuit = circuit.copy(
                 components = circuit.components.map { if (it.id == control.compId) it.copy(nodeA = net) else it },
             )
+            // The line to the net that it read before goes, unless something else is connected to it.
+            scene.components.find { it.spec.id == control.compId && normalizeNet(it.spec.nodeA) != net }?.let {
+                nextWires = detach(scene, it, listOf(it.pinA))
+            }
             message = "${control.compId} ← V($net)"
         } else if (from.net == to.net) {
             net = from.net
@@ -495,9 +511,16 @@ object TouchSchematicEngine {
         }
 
         val prefix = if (control != null) NetDomain.CONTROL.prefix else domain.prefix
-        val router = router(scene, scene.components.map { it.pinA to it.pinB }, scene.wires.map { CustomWire(it.net, it.start, it.end) })
-        // The old name of the net is still the one in the scene.
-        val key = netKey(prefix + (from ?: to)?.net.orEmpty())
+        // The scene still has the old names: after the connection both nets are the same one.
+        val key = netKey(prefix + if (control != null) net else (from ?: to)?.net.orEmpty())
+        val otherKey = if (control != null || to == null) key else netKey(prefix + to.net)
+        val router = WireRouter(
+            pins = pinConnections(scene).map { it.point to netKey(it.domain.prefix + it.net) }
+                .map { (pt, k) -> pt to if (k == otherKey) key else k },
+            bodies = scene.components.map { it.pinA to it.pinB },
+            wires = (if (control != null) nextWires else scene.wires.map { CustomWire(it.net, it.start, it.end) })
+                .map { w -> w to netKey(w.net).let { if (it == otherKey) key else it } },
+        )
         val path = router.route("$prefix$net", key, ends.a, ends.b)
         return TouchEditResult(nextCircuit, placements, deduplicateWires(nextWires + path), message)
     }
@@ -588,14 +611,14 @@ object TouchSchematicEngine {
         val joinsA: Boolean,
         val joinsB: Boolean,
         val notes: List<String>,
-        /** Part that would have both pins on one net; the move is refused then. */
-        val shorted: String? = null,
+        /** Why the move is refused, e.g. because a part would have both pins on one net. */
+        val refusal: String? = null,
     )
 
     /**
      * Puts [compId] at [target]: its drawn connections stay, and a pin that lies on a pin or wire of
      * another net of its domain joins the two nets. A move never short-circuits a part: see
-     * [MovePlan.shorted].
+     * [MovePlan.refusal].
      */
     fun planMove(circuit: CircuitSpec, scene: SchematicScene, compId: String, target: CustomPinPlacement): MovePlan? {
         val comp = scene.components.find { it.spec.id == compId } ?: return null
@@ -623,8 +646,37 @@ object TouchSchematicEngine {
         fun isShort(c: ComponentSpec) = normalizeNet(c.nodeA) == normalizeNet(c.nodeB)
         val before = circuit.components.filter(::isShort).map { it.id }
         val shorted = nextCircuit.components.firstOrNull { isShort(it) && it.id !in before }?.id
-        return MovePlan(target, nextCircuit, nextWires, joined[0], joined[1], renamed.map { (from, to) -> "$from→$to" }, shorted)
+        val covered = coveredPart(scene, target, compId)
+        val junctions = if (domain == NetDomain.THERMAL) separateNodes(landingScene, comp, target) else null
+        val refusal = when {
+            covered != null -> coveredMessage(covered)
+            junctions != null -> "$junctions: zwei Sperrschichten / two junctions"
+            shorted != null -> "$shorted: wäre kurzgeschlossen / would be short-circuited"
+            else -> null
+        }
+        return MovePlan(target, nextCircuit, nextWires, joined[0], joined[1], renamed.map { (from, to) -> "$from→$to" }, refusal)
     }
+
+    /** Names of two thermal nodes that would touch at [target] although they must stay apart; else `null`. */
+    private fun separateNodes(scene: SchematicScene, comp: PlacedComponent, target: CustomPinPlacement): String? {
+        val specs = scene.components.map { it.spec }
+        return listOf(target.pinA to comp.spec.nodeA, target.pinB to comp.spec.nodeB).firstNotNullOfOrNull { (pt, raw) ->
+            val own = normalizeNet(raw)
+            findConnection(scene, pt, TOUCH_RADIUS, exact = true) {
+                it.domain == NetDomain.THERMAL && it.compId != comp.spec.id && !canJoinThermal(own, it.net, specs)
+            }?.let { "$own ↔ ${it.net}" }
+        }
+    }
+
+    /** Part other than [except] that [placement] would cover from pin to pin. */
+    fun coveredPart(scene: SchematicScene, placement: CustomPinPlacement, except: String?): String? = scene.components.find { c ->
+        c.spec.id != except && (
+            (pointsClose(c.pinA, placement.pinA) && pointsClose(c.pinB, placement.pinB)) ||
+                (pointsClose(c.pinA, placement.pinB) && pointsClose(c.pinB, placement.pinA))
+            )
+    }?.spec?.id
+
+    private fun coveredMessage(id: String) = "$id liegt schon hier, daneben platzieren / $id is already here, place it next to it"
 
     /** Applies [planMove]; refused if the part stays where it is or a part would be short-circuited. */
     private fun applyPlan(
@@ -640,9 +692,7 @@ object TouchSchematicEngine {
         val comp = scene.components.find { it.spec.id == compId } ?: return unchanged
         if (target == null || (pointsClose(target.pinA, comp.pinA, 1f) && pointsClose(target.pinB, comp.pinB, 1f))) return unchanged
         val plan = planMove(circuit, scene, compId, target) ?: return unchanged
-        if (plan.shorted != null) {
-            return unchanged.copy(message = "${plan.shorted}: wäre kurzgeschlossen / would be short-circuited")
-        }
+        if (plan.refusal != null) return unchanged.copy(message = plan.refusal)
         return TouchEditResult(
             circuit = plan.circuit,
             placements = placements + (compId to target),
@@ -754,11 +804,12 @@ object TouchSchematicEngine {
             if (pointsClose(old, new, 1f)) continue
             val key = netKey(prefix + normalizeNet(rawNet))
             val neighbour = otherPins.firstOrNull { netKey(it.domain.prefix + it.net) == key && distance(it.point, old) < MERGE_RADIUS }
-            val ends = kept.filter { pointsClose(it.start, old) || pointsClose(it.end, old) }
-            if (neighbour != null || ends.size >= 2) {
+            val ends = kept.filter { netKey(it.net) == key && (pointsClose(it.start, old) || pointsClose(it.end, old)) }
+            // A controller that sits on an electrical wire only reads it.
+            val readsWire = comp.spec.kind.isControl() && ends.any { NetDomain.ofWire(it.net) != NetDomain.CONTROL }
+            if (neighbour != null || ends.size >= 2 || readsWire) {
                 // Something else is connected here: it stays, and a wire leads from here to the pin.
-                val name = ends.firstOrNull { netKey(it.net) == key }?.net ?: "$prefix${normalizeNet(rawNet)}"
-                connections += Triple(name, neighbour?.point ?: old, new)
+                connections += Triple("$prefix${normalizeNet(rawNet)}", neighbour?.point ?: old, new)
             } else if (ends.size == 1) {
                 val (chain, far) = chainFrom(kept, ends.single(), old, otherPins.map { it.point } + comp.pinA + comp.pinB)
                 kept = kept - chain.toSet()
@@ -784,12 +835,14 @@ object TouchSchematicEngine {
 
     /** Wires without those that lead only to the given [pins] of [comp]. */
     private fun detach(scene: SchematicScene, comp: PlacedComponent, pins: List<GridPoint>): List<CustomWire> {
-        val otherPins = pinConnections(scene).filter { it.compId != comp.spec.id }.map { it.point }
+        val otherPins = pinConnections(scene).filter { it.compId != comp.spec.id }
+        val prefix = NetDomain.of(comp.spec.kind).prefix
         var kept = splitAtContacts(scene)
         for (pin in pins) {
-            val ends = kept.filter { pointsClose(it.start, pin) || pointsClose(it.end, pin) }
-            if (ends.size != 1 || otherPins.any { pointsClose(it, pin) }) continue
-            kept = kept - chainFrom(kept, ends.single(), pin, otherPins + comp.pinA + comp.pinB).first.toSet()
+            val key = netKey(prefix + normalizeNet(if (pointsClose(pin, comp.pinA)) comp.spec.nodeA else comp.spec.nodeB))
+            val ends = kept.filter { netKey(it.net) == key && (pointsClose(it.start, pin) || pointsClose(it.end, pin)) }
+            if (ends.size != 1 || otherPins.any { netKey(it.domain.prefix + it.net) == key && pointsClose(it.point, pin) }) continue
+            kept = kept - chainFrom(kept, ends.single(), pin, otherPins.map { it.point } + comp.pinA + comp.pinB).first.toSet()
         }
         return joinCollinear(kept, scene, comp, null)
     }
@@ -910,9 +963,13 @@ object TouchSchematicEngine {
         val out = mutableListOf<CustomWire>()
         for (w in wires) {
             if (hypot(w.start.x - w.end.x, w.start.y - w.end.y) < 1f) continue
+            // A sense line on top of an electrical wire is a second connection, not a duplicate.
             val dup = out.any {
-                (pointsClose(it.start, w.start) && pointsClose(it.end, w.end)) ||
-                    (pointsClose(it.start, w.end) && pointsClose(it.end, w.start))
+                NetDomain.ofWire(it.net) == NetDomain.ofWire(w.net) &&
+                    (
+                        (pointsClose(it.start, w.start) && pointsClose(it.end, w.end)) ||
+                            (pointsClose(it.start, w.end) && pointsClose(it.end, w.start))
+                        )
             }
             if (!dup) out += w
         }

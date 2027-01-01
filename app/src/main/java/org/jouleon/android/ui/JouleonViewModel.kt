@@ -530,7 +530,8 @@ class JouleonViewModel : ViewModel() {
                 customWires = result.wires,
                 // The dialog stays open: it must not write back the net names from before the turn.
                 editingComponent = result.circuit.components.find { c -> c.id == comp.id },
-                feedbackMessage = s.componentRotated(comp.id),
+                // Nets that were joined by the turn are named in the message.
+                feedbackMessage = if (result.circuit != st.circuit) "[TOUCH] ${result.message}" else s.componentRotated(comp.id),
             )
         }
         if (result.circuit != st.circuit) {
