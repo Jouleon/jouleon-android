@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jouleon.android.bridge.CircuitSpec
+import org.jouleon.android.bridge.ComponentCurrent
 import org.jouleon.android.bridge.ComponentKind
 import org.jouleon.android.bridge.SiFormat
 import org.jouleon.android.bridge.SourceWaveform
@@ -83,6 +84,7 @@ import org.jouleon.android.layout.PlacedComponent
 import org.jouleon.android.layout.SchematicLayout
 import org.jouleon.android.layout.SchematicScene
 import org.jouleon.android.layout.TouchSchematicEngine
+import org.jouleon.android.layout.WireFlow
 import org.jouleon.android.layout.WireSegment
 import org.jouleon.android.ui.FuturisticSymbols.drawComponentSymbol
 import org.jouleon.android.ui.FuturisticSymbols.drawRoundedGround
@@ -96,7 +98,7 @@ import kotlin.math.roundToInt
 /**
  * Interactive holographic schematic viewer & finger-touch CAD editor.
  *
- * - **View mode**: 2-finger pinch-zoom & 1/2-finger pan, live photon flow, telemetry voltage/temperature
+ * - **View mode**: 2-finger pinch-zoom & 1/2-finger pan, dots that run with the calculated current, telemetry voltage/temperature
  *   badges, and tap-to-probe selection.
  * - **Draw mode (`ZEICHNEN`)**: 2-finger pinch-zoom & pan ALWAYS active in every tool; in `WERT`/`MOVE`,
  *   1-finger drag on a component moves it on the snap grid with live wire rubber-banding (and magnetic
@@ -110,6 +112,7 @@ fun SchematicCanvas(
     nodeTelemetryVolts: Map<String, Double>,
     deviceLossWatts: Map<String, Double> = emptyMap(),
     deviceJunctionTempsC: Map<String, Double> = emptyMap(),
+    componentCurrents: List<ComponentCurrent> = emptyList(),
     isDrawMode: Boolean = false,
     selectedTool: DrawTool = DrawTool.RESISTOR,
     customPlacements: Map<String, CustomPinPlacement> = emptyMap(),
@@ -125,6 +128,10 @@ fun SchematicCanvas(
 ) {
     val scene = remember(circuit, customPlacements, customWires) {
         SchematicLayout.layout(circuit, customPlacements, customWires)
+    }
+
+    val flow = remember(scene, componentCurrents) {
+        WireFlow.of(scene, componentCurrents.associate { it.id to it.slicesA })
     }
 
     // Preserve zoom & pan across draw-mode toggles; only reset when switching to another schematic.
@@ -168,15 +175,15 @@ fun SchematicCanvas(
     val currentOnDrawTap by rememberUpdatedState(onDrawTap)
     val currentOnMoveComponent by rememberUpdatedState(onMoveComponent)
 
-    val infiniteTransition = rememberInfiniteTransition(label = "photonFlow")
-    val flowPhase by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "currentReplay")
+    val replay by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            animation = tween(durationMillis = REPLAY_MS, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "flowPhase",
+        label = "replay",
     )
     val pulsePhase by infiniteTransition.animateFloat(
         initialValue = 0.45f,
@@ -412,12 +419,11 @@ fun SchematicCanvas(
             }
 
             if (scene.components.isNotEmpty() || scene.wires.isNotEmpty()) {
-                // 1. Draw glowing rounded-corner wire paths + animated photon particles
+                // 1. Draw glowing rounded-corner wire paths
                 drawRoundedNetWires(
                     wires = scene.wires,
                     fit = fit,
                     probedTarget = probedTarget,
-                    flowPhase = flowPhase,
                 )
 
                 // 2. Futuristic concentric junction vias
@@ -456,6 +462,8 @@ fun SchematicCanvas(
                         }
                     }
                 }
+
+                drawCurrentDots(flow, fit, replay)
 
                 // 4. Rounded glassmorphic net telemetry badges + rounded GND symbol
                 for (badge in scene.badges) {
@@ -782,13 +790,12 @@ private fun previewKindForTool(tool: DrawTool): ComponentKind = when (tool) {
 
 /**
  * Joins connected wire segments per net into polylines and renders them with smooth rounded
- * corner fillets (`cornerPathEffect`) plus glowing energy photons.
+ * corner fillets (`cornerPathEffect`).
  */
 private fun DrawScope.drawRoundedNetWires(
     wires: List<WireSegment>,
     fit: FitTransform,
     probedTarget: String?,
-    flowPhase: Float,
 ) {
     val cornerRadius = (14f * fit.scale).coerceIn(8f, 22f)
     val roundedEffect = PathEffect.cornerPathEffect(cornerRadius)
@@ -837,28 +844,52 @@ private fun DrawScope.drawRoundedNetWires(
                 ),
             )
         }
+    }
+}
 
-        // Animated signal photons along active electrical (non-GND, non-thermal, non-control) segments
-        if (net != "GND" && !isThermal && !isControl) {
-            for (wire in segments) {
-                val p1 = fit.toScreen(wire.start)
-                val p2 = fit.toScreen(wire.end)
-                val px = p1.x + (p2.x - p1.x) * flowPhase
-                val py = p1.y + (p2.y - p1.y) * flowPhase
-                drawCircle(
-                    color = CyberPalette.NeonCyan.copy(alpha = 0.25f),
-                    radius = if (isProbed) 8.5f else 5.5f,
-                    center = Offset(px, py),
-                )
-                drawCircle(
-                    color = CyberPalette.NeonCyan.copy(alpha = 0.85f),
-                    radius = if (isProbed) 4.0f else 2.5f,
-                    center = Offset(px, py),
-                )
-            }
+/**
+ * Dots that run with the calculated current: conventional direction (plus to minus), speed in
+ * proportion to the current, none without current. One pass of [replay] (0 to 1) shows the whole
+ * simulated time; the dots fade out and in where it starts again.
+ */
+private fun DrawScope.drawCurrentDots(flow: WireFlow, fit: FitTransform, replay: Float) {
+    if (flow.slices == 0) return
+    val at = replay * flow.slices
+    val k = at.toInt().coerceIn(0, flow.slices - 1)
+    val stepPx = DOT_SPEED_DP.dp.toPx() * (REPLAY_MS / 1000f) / flow.slices
+    val spacing = DOT_SPACING_DP.dp.toPx()
+    val isSteady = flow.slices == 1
+    val restart = if (isSteady) 1f else (minOf(replay, 1f - replay) / 0.03f).coerceAtMost(1f)
+    for (seg in flow.segments) {
+        val speed = seg.speed[k]
+        // Fades out where the current gets too small to see a movement.
+        val alpha = ((abs(speed) - 0.01f) / 0.05f).coerceIn(0f, 1f) * restart
+        if (alpha == 0f) continue
+        val way = if (isSteady) {
+            // A whole number of spacings per pass, so that a steady current runs on without a jump.
+            (speed * stepPx / spacing).roundToInt() * spacing * replay
+        } else {
+            (seg.way[k] - speed * (1f - (at - k))) * stepPx
+        }
+        val start = fit.toScreen(seg.start)
+        val end = fit.toScreen(seg.end)
+        val length = seg.length * fit.scale
+        // Distance to the end of this piece; the root of the tree counts for the spacing.
+        var rest = (-way - seg.distance * fit.scale).mod(spacing)
+        while (rest < length) {
+            val t = 1f - rest / length
+            val center = Offset(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t)
+            drawCircle(CyberPalette.NeonCyan.copy(alpha = 0.25f * alpha), radius = 3.5.dp.toPx(), center = center)
+            drawCircle(CyberPalette.NeonCyan.copy(alpha = 0.9f * alpha), radius = 1.6.dp.toPx(), center = center)
+            rest += spacing
         }
     }
 }
+
+/** Time in ms in which the dots play the simulated time once. */
+private const val REPLAY_MS = 8000
+private const val DOT_SPEED_DP = 45f
+private const val DOT_SPACING_DP = 22f
 
 private fun chainSegments(segments: List<WireSegment>): List<List<GridPoint>> {
     val remaining = segments.toMutableList()
@@ -1028,7 +1059,8 @@ private fun DrawScope.drawPlacedComponent(
         drawContext.canvas.nativeCanvas.drawText(
             thermalText,
             labelOffset.x,
-            labelOffset.y + lineStep * 2f,
+            // Above a horizontal part there is room for two lines between the net names, the third goes below.
+            if (isVert) labelOffset.y + lineStep * 2f else center.y + (26f * fit.scale).coerceAtLeast(18f) + lineStep,
             valuePaint,
         )
     }

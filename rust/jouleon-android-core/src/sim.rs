@@ -22,9 +22,9 @@ use jouleon_core::thermal::ThermalNetwork;
 const T_ABS_ZERO: f64 = -273.15;
 
 use crate::model::{
-    AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentKind, DcOutput, DeviceLossEntry,
-    NamedScalar, SemiconductorLossOutput, SignalSeries, SimulationDiagnostics, SimulationRequest,
-    SimulationResponse, SourceWaveform, TransientOutput, ValidationReport,
+    AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentCurrent, ComponentKind, DcOutput,
+    DeviceLossEntry, NamedScalar, SemiconductorLossOutput, SignalSeries, SimulationDiagnostics,
+    SimulationRequest, SimulationResponse, SourceWaveform, TransientOutput, ValidationReport,
 };
 
 /// Returns true if a net name refers to ground (`GND`, `0`, `GROUND`, case-insensitive).
@@ -374,7 +374,7 @@ pub fn run_simulation(req: &SimulationRequest) -> SimulationResponse {
     }
 
     match &req.analysis {
-        AnalysisKind::Dc => run_dc(&circuit, &visible_nets),
+        AnalysisKind::Dc => run_dc(&req.circuit, &circuit, &visible_nets),
         AnalysisKind::Transient {
             t_stop,
             max_points,
@@ -412,21 +412,23 @@ fn error_response(msg: String) -> SimulationResponse {
         dc: None,
         transient: None,
         ac: None,
+        component_currents: Vec::new(),
         diagnostics: None,
     }
 }
 
-fn run_dc(circuit: &Circuit, visible_nets: &[String]) -> SimulationResponse {
+/// Equilibrium via `switching_dc_state` and one short transient, whose first sample is at t = 0.
+fn equilibrium(circuit: &Circuit) -> jouleon_core::Result<SwitchingResult> {
+    let mut opts = SwitchingOptions::new(1e-9, 1e-9);
+    opts.h_min = 1e-12;
+    let x0 = circuit.switching_dc_state(0.0, opts.abs_tol)?;
+    circuit.switching_transient(&opts, Some(&x0))
+}
+
+fn run_dc(spec: &CircuitSpec, circuit: &Circuit, visible_nets: &[String]) -> SimulationResponse {
     let has_switched = circuit.elements.iter().any(|e| e.is_switched());
     if has_switched {
-        // Compute equilibrium via switching_dc_state + single short transient sample at t=0.
-        let mut opts = SwitchingOptions::new(1e-9, 1e-9);
-        opts.h_min = 1e-12;
-        let x0 = match circuit.switching_dc_state(0.0, opts.abs_tol) {
-            Ok(x) => x,
-            Err(e) => return error_response(e.to_string()),
-        };
-        let res = match circuit.switching_transient(&opts, Some(&x0)) {
+        let res = match equilibrium(circuit) {
             Ok(r) => r,
             Err(e) => return error_response(e.to_string()),
         };
@@ -467,6 +469,9 @@ fn run_dc(circuit: &Circuit, visible_nets: &[String]) -> SimulationResponse {
             }),
             transient: None,
             ac: None,
+            component_currents: component_currents(spec, circuit, |j| {
+                vec![res.element_currents[j].first().copied().unwrap_or(0.0)]
+            }),
             diagnostics: Some(SimulationDiagnostics {
                 solver: "jouleon_core::switching_dc_state".into(),
                 steps: res.steps_accepted,
@@ -515,6 +520,16 @@ fn run_dc(circuit: &Circuit, visible_nets: &[String]) -> SimulationResponse {
         }),
         transient: None,
         ac: None,
+        // The operating point has only the currents of sources and inductors; the same
+        // equilibrium as the start of a transient has all of them.
+        component_currents: equilibrium(circuit).map_or_else(
+            |_| Vec::new(),
+            |res| {
+                component_currents(spec, circuit, |j| {
+                    vec![res.element_currents[j].first().copied().unwrap_or(0.0)]
+                })
+            },
+        ),
         diagnostics: Some(SimulationDiagnostics {
             solver: "jouleon_core::dc_operating_point".into(),
             steps: 1,
@@ -769,6 +784,9 @@ fn run_transient(
             semiconductor_losses,
         }),
         ac: None,
+        component_currents: component_currents(spec, circuit, |j| {
+            slice_means(times, &res.element_currents[j], t_stop, CURRENT_SLICES)
+        }),
         diagnostics: Some(SimulationDiagnostics {
             solver: solver_name.into(),
             steps: res.steps_accepted,
@@ -1375,6 +1393,7 @@ fn run_pure_thermal(spec: &CircuitSpec, analysis: &AnalysisKind) -> SimulationRe
             }),
             transient: None,
             ac: None,
+            component_currents: Vec::new(),
             diagnostics: Some(SimulationDiagnostics {
                 solver: "jouleon_core::ThermalNetwork::temperatures".into(),
                 steps: 1,
@@ -1481,6 +1500,7 @@ fn run_pure_thermal(spec: &CircuitSpec, analysis: &AnalysisKind) -> SimulationRe
                     semiconductor_losses: None,
                 }),
                 ac: None,
+                component_currents: Vec::new(),
                 diagnostics: Some(SimulationDiagnostics {
                     solver: solver.into(),
                     steps: times.len(),
@@ -1855,6 +1875,7 @@ fn run_ac(
             source: source_name,
             node_bode,
         }),
+        component_currents: Vec::new(),
         diagnostics: Some(SimulationDiagnostics {
             solver: "jouleon_core::ac_analysis".into(),
             steps: n,
@@ -1862,6 +1883,84 @@ fn run_ac(
             matrix_dim: visible_nets.len(),
         }),
     }
+}
+
+/// Number of time slices of [`ComponentCurrent`] in a transient.
+const CURRENT_SLICES: usize = 96;
+
+/// Current of each electrical component from `node_a` through the component to `node_b` in A.
+///
+/// `current_of(j)` gives the slices of circuit element `j`. A component can consist of several
+/// elements (`Q1` and `Q1.body`, `U1.*`): the current at its first terminal is the sum over those
+/// that end there (Kirchhoff's current law at the terminal).
+fn component_currents(
+    spec: &CircuitSpec,
+    circuit: &Circuit,
+    current_of: impl Fn(usize) -> Vec<f64>,
+) -> Vec<ComponentCurrent> {
+    let mut out = Vec::new();
+    for comp in &spec.components {
+        if comp.kind.is_non_electrical() {
+            continue;
+        }
+        let net = normalize_net(&comp.node_a);
+        let terminal = if net == "GND" {
+            Some(NodeId::GROUND)
+        } else {
+            circuit.node(&net)
+        };
+        let Some(terminal) = terminal else {
+            continue;
+        };
+        let id = comp.id.trim();
+        let mut slices_a: Vec<f64> = Vec::new();
+        for (j, elem) in circuit.elements.iter().enumerate() {
+            let part = elem.name.strip_prefix(id);
+            if !part.is_some_and(|rest| rest.is_empty() || rest.starts_with('.')) {
+                continue;
+            }
+            let sign = f64::from(elem.a == terminal) - f64::from(elem.b == terminal);
+            if sign == 0.0 {
+                continue;
+            }
+            let slices = current_of(j);
+            slices_a.resize(slices.len(), 0.0);
+            for (sum, i) in slices_a.iter_mut().zip(slices) {
+                *sum += sign * i;
+            }
+        }
+        if !slices_a.is_empty() {
+            out.push(ComponentCurrent {
+                id: id.to_string(),
+                slices_a,
+            });
+        }
+    }
+    out
+}
+
+/// Time-weighted means of the piecewise linear waveform `(t, y)` in `n` slices of `[0, t_stop]`
+/// (exact trapezoidal integral; `t` in s, not decreasing, a jump as two samples at one time).
+fn slice_means(t: &[f64], y: &[f64], t_stop: f64, n: usize) -> Vec<f64> {
+    let width = t_stop / n as f64;
+    let mut means = vec![0.0; n];
+    for (t, y) in t.windows(2).zip(y.windows(2)) {
+        let span = t[1] - t[0];
+        if span <= 0.0 {
+            continue;
+        }
+        let at = |x: f64| y[0] + (y[1] - y[0]) * (x - t[0]) / span;
+        let first = ((t[0] / width) as usize).min(n - 1);
+        let last = ((t[1] / width) as usize).min(n - 1);
+        for (k, mean) in means.iter_mut().enumerate().take(last + 1).skip(first) {
+            let from = t[0].max(k as f64 * width);
+            let to = t[1].min((k + 1) as f64 * width);
+            if to > from {
+                *mean += 0.5 * (at(from) + at(to)) * (to - from) / width;
+            }
+        }
+    }
+    means
 }
 
 fn build_series(

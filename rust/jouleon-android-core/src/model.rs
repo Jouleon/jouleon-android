@@ -355,9 +355,23 @@ pub struct SimulationResponse {
     /// AC frequency sweep result (present for `Ac` mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ac: Option<AcOutput>,
+    /// Current of each electrical component over the simulated time, for the moving dots on the
+    /// schematic. Empty for an AC sweep and a purely thermal circuit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub component_currents: Vec<ComponentCurrent>,
     /// Solver diagnostics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<SimulationDiagnostics>,
+}
+
+/// Current of one component in equally long slices of the simulated time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComponentCurrent {
+    /// Component id.
+    pub id: String,
+    /// Mean current in A of each slice, positive from `node_a` through the component to `node_b`,
+    /// including the body diode of a MOSFET. One slice for a DC operating point.
+    pub slices_a: Vec<f64>,
 }
 
 /// DC operating point values in SI units.

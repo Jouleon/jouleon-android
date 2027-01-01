@@ -216,7 +216,18 @@ data class SimulationResponse(
     val dc: DcOutput? = null,
     val transient: TransientOutput? = null,
     val ac: AcOutput? = null,
+    @SerialName("component_currents") val componentCurrents: List<ComponentCurrent> = emptyList(),
     val diagnostics: SimulationDiagnostics? = null,
+)
+
+/**
+ * Mean current in A of a component in equally long slices of the simulated time, positive from
+ * `node_a` through the component to `node_b`; one slice for a DC operating point.
+ */
+@Serializable
+data class ComponentCurrent(
+    val id: String,
+    @SerialName("slices_a") val slicesA: List<Double>,
 )
 
 @Serializable
