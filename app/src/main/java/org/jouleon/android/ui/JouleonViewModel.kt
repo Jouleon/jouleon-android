@@ -447,11 +447,9 @@ class JouleonViewModel : ViewModel() {
         viewModelScope.launch {
             val st = _uiState.value
             val initialScene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
-            val (basePlacements, baseWires) = if (st.customPlacements.isEmpty()) {
-                TouchSchematicEngine.snapshotPlacements(initialScene)
-            } else {
-                st.customPlacements to st.customWires
-            }
+            // Every part as drawn: parts added by voice have no placement of their own yet and would
+            // otherwise change their place when this one gets one.
+            val (basePlacements, baseWires) = TouchSchematicEngine.snapshotPlacements(initialScene)
             val result = TouchSchematicEngine.moveComponent(
                 circuit = st.circuit,
                 scene = initialScene,
