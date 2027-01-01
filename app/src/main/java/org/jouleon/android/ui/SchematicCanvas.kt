@@ -193,7 +193,12 @@ fun SchematicCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(scene, isDrawMode, selectedTool, canvasSize) {
+                .pointerInput(scene, circuit.name, isDrawMode, selectedTool, canvasSize) {
+                    // A change of the circuit (e.g. by voice) ends a gesture half-way: drop its preview.
+                    movingCompId = null
+                    moveDeltaScene = null
+                    dragStartScene = null
+                    dragCurrentScene = null
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@awaitEachGesture
@@ -535,8 +540,10 @@ fun SchematicCanvas(
                     )
 
                     // Magnetic auto-connect halo when a moved pin lands onto another component's pin
-                    for ((pinGrid, pinScreen) in listOf(newA to sA, newB to sB)) {
-                        val willMerge = TouchSchematicEngine.mergeTarget(scene, activeMoveId, pinGrid) != null
+                    for ((isPinA, pinGrid, pinScreen) in listOf(Triple(true, newA, sA), Triple(false, newB, sB))) {
+                        val willMerge = TouchSchematicEngine.mergeTarget(
+                            scene, activeMoveId, isPinA, pinGrid, TouchSchematicEngine.TOUCH_RADIUS,
+                        ) != null
                         val ringColor = if (willMerge) CyberPalette.MatrixEmerald else moveAccent
                         drawCircle(
                             color = ringColor.copy(alpha = if (willMerge) 0.32f else 0.16f),

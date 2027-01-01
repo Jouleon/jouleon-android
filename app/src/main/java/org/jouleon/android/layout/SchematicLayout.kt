@@ -366,12 +366,15 @@ object SchematicLayout {
         var fallbackIdx = 0
         for (comp in circuit.components) {
             val pos = customPlacements[comp.id] ?: run {
-                val col = fallbackIdx % 3
-                val row = fallbackIdx / 3
-                fallbackIdx++
-                val x0 = 80f + col * 160f
-                val y = 120f + row * 100f
-                CustomPinPlacement(GridPoint(x0, y), GridPoint(x0 + 120f, y))
+                // Next place that no placed part has: a moved sheet stores these places as real ones.
+                var slot: CustomPinPlacement
+                do {
+                    val x0 = 80f + (fallbackIdx % 3) * 160f
+                    val y = 120f + (fallbackIdx / 3) * 100f
+                    fallbackIdx++
+                    slot = CustomPinPlacement(GridPoint(x0, y), GridPoint(x0 + 120f, y))
+                } while (slot in customPlacements.values)
+                slot
             }
             val dx = kotlin.math.abs(pos.pinB.x - pos.pinA.x)
             val dy = kotlin.math.abs(pos.pinB.y - pos.pinA.y)

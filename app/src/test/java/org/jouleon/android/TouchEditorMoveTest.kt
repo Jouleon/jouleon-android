@@ -158,6 +158,50 @@ class TouchEditorMoveTest {
     }
 
     @Test
+    fun theJunctionsOfTwoDevicesDoNotBecomeOneNode() {
+        val circuit = template("buck_thermal")
+        val (placements, wires) = TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(circuit))
+        val scene = SchematicLayout.layout(circuit, placements, wires)
+        // The left pin of RTH2 (junction D1) lands on the left pin of RTH1 (junction Q1).
+        val rth1 = requireNotNull(placements["RTH1"]).pinA
+        val rth2 = requireNotNull(placements["RTH2"]).pinA
+        val moved = TouchSchematicEngine.moveComponent(
+            circuit, scene, placements, wires, "RTH2", GridPoint(rth1.x - rth2.x, rth1.y - rth2.y),
+        )
+        assertEquals(circuit, moved.circuit)
+        assertTrue(moved.placements != placements)
+    }
+
+    @Test
+    fun aPartWithoutAPlacementNeverCoversAPlacedOne() {
+        fun r(id: String) = ComponentSpec(id, ComponentKind.Resistor(1e3), "A$id", "B$id")
+        val placed = mapOf("R1" to CustomPinPlacement(GridPoint(400f, 400f), GridPoint(520f, 400f)))
+        // R2 comes by voice, a move stores its place, then R3 comes by voice.
+        val first = SchematicLayout.layout(CircuitSpec("t", listOf(r("R1"), r("R2"))), placed, emptyList())
+        val (stored, _) = TouchSchematicEngine.snapshotPlacements(first)
+        val second = SchematicLayout.layout(CircuitSpec("t", listOf(r("R1"), r("R2"), r("R3"))), stored, emptyList())
+        assertEquals(3, second.components.map { it.pinA }.toSet().size)
+    }
+
+    @Test
+    fun deletingAPartKeepsThermalWiresAfterGroundOrWire() {
+        val circuit = template("buck_thermal")
+        val (placements, wires) = TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(circuit))
+        val scene = SchematicLayout.layout(circuit, placements, wires)
+        val hs = requireNotNull(placements["RTH1"]).pinB
+        val thermal = wires.count { it.net.startsWith("TH:") }
+        val grounded = TouchSchematicEngine.attachGround(circuit, scene, placements, wires, hs)
+        val wired = TouchSchematicEngine.connectWire(
+            circuit, scene, placements, wires, hs, requireNotNull(placements["RTH1"]).pinA,
+        )
+        for (edit in listOf(grounded, wired)) {
+            assertTrue(edit.circuit != circuit)
+            val res = TouchSchematicEngine.deleteComponent(edit.circuit, edit.placements, edit.wires, "C1")
+            assertEquals(edit.message, thermal, res.wires.count { it.net.startsWith("TH:") })
+        }
+    }
+
+    @Test
     fun deletingAPartKeepsTheThermalAndControlWires() {
         for (name in listOf("buck_thermal", "thermal_rc", "buck_regulated")) {
             val circuit = template(name)
