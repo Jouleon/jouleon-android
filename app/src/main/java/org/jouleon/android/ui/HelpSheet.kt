@@ -229,10 +229,6 @@ fun HelpCommandDialog(
     val groups = if (language == AppLanguage.EN) HELP_GROUPS_EN else HELP_GROUPS_DE
     var showArticles by rememberSaveable { mutableStateOf(false) }
 
-    if (showArticles) {
-        EncyclopediaDialog(steps = emptyList(), onDismiss = { showArticles = false })
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CyberPalette.PanelSurface,
@@ -468,4 +464,9 @@ fun HelpCommandDialog(
             }
         },
     )
+
+    // After the help dialog, so that it is on top of it also after the activity was created again.
+    if (showArticles) {
+        EncyclopediaDialog(steps = emptyList(), onDismiss = { showArticles = false })
+    }
 }
