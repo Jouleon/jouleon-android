@@ -254,6 +254,24 @@ data class TransientOutput(
     @SerialName("thermal_nodes") val thermalNodes: List<NamedScalar> = emptyList(),
     @SerialName("t_stop") val tStop: Double,
     @SerialName("semiconductor_losses") val semiconductorLosses: SemiconductorLossOutput? = null,
+    val heating: HeatingOutput? = null,
+) {
+    /** The heating from ambient as an output of its own: only temperatures, on their own time scale. */
+    fun heatingOnly(): TransientOutput? = heating?.let {
+        TransientOutput(
+            nodeVoltages = emptyList(),
+            elementCurrents = emptyList(),
+            thermalTraces = it.traces,
+            tStop = it.tStop,
+        )
+    }
+}
+
+/** Heating of the thermal network from ambient with the mean losses, over [tStop] in s. */
+@Serializable
+data class HeatingOutput(
+    @SerialName("t_stop") val tStop: Double,
+    val traces: List<SignalSeries>,
 )
 
 @Serializable

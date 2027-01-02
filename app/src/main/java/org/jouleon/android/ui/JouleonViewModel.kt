@@ -784,7 +784,7 @@ class JouleonViewModel : ViewModel() {
             val autoTraces = when {
                 response.transient != null -> {
                     val tr = response.transient
-                    val allTr = tr.nodeVoltages + tr.elementCurrents + tr.controlSignals
+                    val allTr = tr.nodeVoltages + tr.elementCurrents + tr.controlSignals + tr.thermalTraces
                     val available = allTr.map { it.label }.toSet()
                     val kept = st.enabledTraces.filter { it in available }.toMutableSet()
                     if (kept.isEmpty()) {
@@ -793,6 +793,11 @@ class JouleonViewModel : ViewModel() {
                     if (tr.controlActive) {
                         tr.nodeVoltages.find { it.target == "OUT" }?.let { kept.add(it.label) }
                         tr.controlSignals.firstOrNull()?.let { kept.add(it.label) }
+                    }
+                    // A circuit that has just got a thermal network shows its hottest node once.
+                    val hadTemperatures = st.simulation?.transient?.thermalTraces?.isNotEmpty() == true
+                    if (tr.nodeVoltages.isNotEmpty() && !hadTemperatures) {
+                        tr.thermalTraces.maxByOrNull { it.max }?.let { kept.add(it.label) }
                     }
                     kept
                 }

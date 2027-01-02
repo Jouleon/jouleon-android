@@ -410,9 +410,14 @@ pub struct TransientOutput {
     /// True when closed-loop control (`switching_transient_controlled`) was active.
     #[serde(default)]
     pub control_active: bool,
-    /// Thermal node temperature traces over time in °C (computed by `jouleon_core::circuit::thermal_transient::heating_curve`).
+    /// Temperatures of the thermal nodes in °C. In a circuit: over the time of the run, from the steady
+    /// state on (`jouleon_core::circuit::thermal_run::switching_transient_thermal`). Of a thermal
+    /// network alone: from ambient on (`heating_curve`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thermal_traces: Vec<SignalSeries>,
+    /// Heating of the thermal network of a circuit from ambient, on a time scale of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heating: Option<HeatingOutput>,
     /// Final or steady-state thermal node temperatures in °C.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thermal_nodes: Vec<NamedScalar>,
@@ -422,6 +427,16 @@ pub struct TransientOutput {
     /// when switches, MOSFETs, or diodes are present in the circuit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semiconductor_losses: Option<SemiconductorLossOutput>,
+}
+
+/// Heating of a thermal network from ambient with constant mean losses of its devices, computed by
+/// `jouleon_core::circuit::thermal_run::heating_curve`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeatingOutput {
+    /// Duration in s: five times the sum of the thermal time constants.
+    pub t_stop: f64,
+    /// Temperature of every thermal node in °C.
+    pub traces: Vec<SignalSeries>,
 }
 
 /// Semiconductor loss summary for the switching transient, computed exclusively by `jouleon-core`.

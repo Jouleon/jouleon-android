@@ -4,14 +4,18 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use jouleon_core::circuit::electro_thermal::CircuitThermal;
 use jouleon_core::circuit::losses::{
     circuit_losses, circuit_losses_coupled, DeviceSpec, SwitchModel,
 };
-use jouleon_core::circuit::thermal_run::{heating_curve, heating_times, ThermalStart};
+use jouleon_core::circuit::thermal_run::{
+    heating_curve, heating_times, switching_transient_thermal, ThermalRunOptions, ThermalStart,
+    ThermalTrace,
+};
 use jouleon_core::circuit::waveform::decimate_min_max;
 use jouleon_core::circuit::{
     log_frequencies, AcSource, Circuit, Complex, Control, ControlLoop, ControlSample,
-    ControlSignal, DutyOutput, ElementKind, NodeId, OpAmpModel, Pwm, SwitchingOptions,
+    ControlSignal, Controller, DutyOutput, ElementKind, NodeId, OpAmpModel, Pwm, SwitchingOptions,
     SwitchingResult, Waveform,
 };
 use jouleon_core::coupling::FixedPointOptions;
@@ -23,8 +27,9 @@ const T_ABS_ZERO: f64 = -273.15;
 
 use crate::model::{
     AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentCurrent, ComponentKind, DcOutput,
-    DeviceLossEntry, NamedScalar, SemiconductorLossOutput, SignalSeries, SimulationDiagnostics,
-    SimulationRequest, SimulationResponse, SourceWaveform, TransientOutput, ValidationReport,
+    DeviceLossEntry, HeatingOutput, NamedScalar, SemiconductorLossOutput, SignalSeries,
+    SimulationDiagnostics, SimulationRequest, SimulationResponse, SourceWaveform, TransientOutput,
+    ValidationReport,
 };
 
 /// Returns true if a net name refers to ground (`GND`, `0`, `GROUND`, case-insensitive).
@@ -539,6 +544,100 @@ fn run_dc(spec: &CircuitSpec, circuit: &Circuit, visible_nets: &[String]) -> Sim
     }
 }
 
+/// Closed-loop PI voltage controller of a run.
+struct PiLoop {
+    control_loop: ControlLoop,
+    /// Element whose duty cycle it sets.
+    gate_name: String,
+    /// Duty cycle at the start (dimensionless).
+    init_duty: f64,
+    /// Setpoint in V.
+    v_ref: f64,
+    /// Proportional gain in 1/V.
+    kp: f64,
+    /// Integral gain in 1/(V·s).
+    ki: f64,
+    duty_min: f64,
+    duty_max: f64,
+}
+
+impl PiLoop {
+    /// The controller in its state at the start of a run.
+    fn controller(
+        &self,
+    ) -> impl FnMut(&ControlSample<'_>, &mut [f64]) -> jouleon_core::Result<()> + 'static {
+        let (v_ref, kp, ki) = (self.v_ref, self.kp, self.ki);
+        let (duty_min, duty_max) = (self.duty_min, self.duty_max);
+        let t_sample = self.control_loop.t_sample;
+        let mut integral = self.init_duty;
+        move |sample, duty| {
+            let v_meas = sample.inputs.first().copied().unwrap_or(0.0);
+            let err = v_ref - v_meas;
+            let candidate = integral + kp * err + ki * t_sample * err;
+            let clamped = candidate.clamp(duty_min, duty_max);
+            // Conditional integration (anti-windup) when not saturated in the error direction.
+            let pushing_high = clamped >= duty_max && err > 0.0;
+            let pushing_low = clamped <= duty_min && err < 0.0;
+            if !pushing_high && !pushing_low {
+                integral = (integral + ki * t_sample * err).clamp(duty_min, duty_max);
+            }
+            duty[0] = (integral + kp * err).clamp(duty_min, duty_max);
+            Ok(())
+        }
+    }
+}
+
+/// Devices on their thermal network, solved for the steady state of the mean losses.
+struct ThermalModel {
+    thermal: CircuitThermal,
+    devices: Vec<DeviceSpec>,
+    /// Name of every node of the network.
+    node_names: Vec<String>,
+    /// Temperature of every node in °C in the steady state.
+    steady: Vec<f64>,
+    /// Mean loss of every device in W in the steady state.
+    losses: Vec<f64>,
+    /// Longest switching period in s, if anything switches.
+    update_interval: Option<f64>,
+}
+
+/// Recorded node temperatures as plot traces `T(<node>)`.
+fn node_series(trace: &ThermalTrace, names: &[String], max_points: usize) -> Vec<SignalSeries> {
+    (trace.nodes.iter())
+        .map(|n| {
+            let name = &names[n.node];
+            let label = format!("T({name})");
+            build_series(label, name.clone(), "°C", &trace.times, &n.t, max_points)
+        })
+        .collect()
+}
+
+/// Heating of the network from ambient with the mean losses of the steady state, over five times the sum
+/// of its time constants. `None` without a heat capacity: then there is no course.
+fn heating_output(m: &ThermalModel, max_points: usize) -> Option<HeatingOutput> {
+    let mut net = m.thermal.network.clone();
+    let t_stop = 5.0 * net.time_constant_sum().ok()?;
+    if t_stop <= 0.0 {
+        return None;
+    }
+    for (&node, &p) in m.thermal.device_nodes.iter().zip(&m.losses) {
+        net.add_heat_source(node, p).ok()?;
+    }
+    let nodes: Vec<usize> = (0..m.node_names.len()).collect();
+    let trace = heating_curve(
+        &net,
+        m.thermal.t_ambient,
+        &ThermalStart::Ambient,
+        &heating_times(t_stop).ok()?,
+        &nodes,
+    )
+    .ok()?;
+    Some(HeatingOutput {
+        t_stop,
+        traces: node_series(&trace, &m.node_names, max_points),
+    })
+}
+
 fn run_transient(
     spec: &CircuitSpec,
     circuit: &Circuit,
@@ -607,121 +706,141 @@ fn run_transient(
         _ => None,
     });
 
-    let mut control_signals = Vec::new();
-    let mut control_active = false;
-    let solver_name: &str;
+    let pi = controller_spec.and_then(
+        |(
+            _,
+            sense_raw,
+            fallback_gate,
+            v_ref,
+            kp,
+            ki,
+            target_gate,
+            f_sample,
+            duty_min,
+            duty_max,
+        )| {
+            let sense_name = normalize_net(sense_raw);
+            let sense_node = circuit
+                .node(&sense_name)
+                .or_else(|| circuit.node("OUT"))
+                .or_else(|| visible_nets.last().and_then(|n| circuit.node(n)))?;
+            let requested_gate = if !target_gate.trim().is_empty() {
+                target_gate.trim()
+            } else {
+                fallback_gate.trim()
+            };
+            let gate_elem = circuit
+                .elements
+                .iter()
+                .find(|e| e.name.eq_ignore_ascii_case(requested_gate) && e.gate().is_some())
+                .or_else(|| circuit.elements.iter().find(|e| e.gate().is_some()))?;
+            let gate_pwm = gate_elem.gate()?;
+            let f_sample = f_sample
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .unwrap_or(gate_pwm.f_sw)
+                .max(100.0);
+            let init_duty = gate_pwm.duty.clamp(duty_min, duty_max);
+            let mut control_loop = ControlLoop::new(1.0 / f_sample);
+            control_loop.inputs = vec![ControlSignal::Voltage {
+                a: sense_node,
+                b: NodeId::GROUND,
+            }];
+            control_loop.outputs = vec![DutyOutput {
+                gates: vec![gate_elem.name.clone()],
+                initial: Some(init_duty),
+            }];
+            Some(PiLoop {
+                control_loop,
+                gate_name: gate_elem.name.clone(),
+                init_duty,
+                v_ref,
+                kp,
+                ki,
+                duty_min,
+                duty_max,
+            })
+        },
+    );
+    let control_active = pi.is_some();
 
-    let res = if let Some((
-        _ctrl_id,
-        sense_raw,
-        fallback_gate,
-        v_ref,
-        kp,
-        ki,
-        target_gate,
-        f_sample_opt,
-        duty_min,
-        duty_max,
-    )) = controller_spec
-    {
-        let sense_name = normalize_net(sense_raw);
-        let sense_node = circuit
-            .node(&sense_name)
-            .or_else(|| circuit.node("OUT"))
-            .or_else(|| visible_nets.last().and_then(|n| circuit.node(n)));
-        let requested_gate = if !target_gate.trim().is_empty() {
-            target_gate.trim()
-        } else {
-            fallback_gate.trim()
-        };
-        let gate_elem = circuit
-            .elements
-            .iter()
-            .find(|e| e.name.eq_ignore_ascii_case(requested_gate) && e.gate().is_some())
-            .or_else(|| circuit.elements.iter().find(|e| e.gate().is_some()));
-
-        match (sense_node, gate_elem) {
-            (Some(s_node), Some(g_elem)) => {
-                let gate_name = g_elem.name.clone();
-                let gate_pwm = g_elem.gate().expect("checked above");
-                let f_sample = f_sample_opt
-                    .filter(|f| f.is_finite() && *f > 0.0)
-                    .unwrap_or(gate_pwm.f_sw)
-                    .max(100.0);
-                let t_sample = 1.0 / f_sample;
-                let init_duty = gate_pwm.duty.clamp(duty_min, duty_max);
-
-                let mut cloop = ControlLoop::new(t_sample);
-                cloop.inputs = vec![ControlSignal::Voltage {
-                    a: s_node,
-                    b: NodeId::GROUND,
-                }];
-                cloop.outputs = vec![DutyOutput {
-                    gates: vec![gate_name.clone()],
-                    initial: Some(init_duty),
-                }];
-
-                let mut integral = init_duty;
-                let mut pi = move |sample: &ControlSample<'_>, duty: &mut [f64]| {
-                    let v_meas = sample.inputs.first().copied().unwrap_or(0.0);
-                    let err = v_ref - v_meas;
-                    let candidate = integral + kp * err + ki * t_sample * err;
-                    let clamped = candidate.clamp(duty_min, duty_max);
-                    // Conditional integration (anti-windup) when not saturated in the error direction.
-                    let pushing_high = clamped >= duty_max && err > 0.0;
-                    let pushing_low = clamped <= duty_min && err < 0.0;
-                    if !pushing_high && !pushing_low {
-                        integral = (integral + ki * t_sample * err).clamp(duty_min, duty_max);
-                    }
-                    duty[0] = (integral + kp * err).clamp(duty_min, duty_max);
-                    Ok(())
-                };
-
-                match circuit.switching_transient_controlled(
-                    &opts,
-                    x0.as_deref(),
-                    &cloop,
-                    &mut pi,
-                    &mut |_| Control::Continue,
-                ) {
-                    Ok(controlled) => {
-                        control_active = true;
-                        solver_name = "jouleon_core::switching_transient_controlled";
-                        if let Some(duties) = controlled.trace.duties.first() {
-                            if !controlled.trace.times.is_empty()
-                                && controlled.trace.times.len() == duties.len()
-                            {
-                                let pct: Vec<f64> = duties.iter().map(|d| d * 100.0).collect();
-                                control_signals.push(build_series(
-                                    format!("D({gate_name})"),
-                                    gate_name,
-                                    "%",
-                                    &controlled.trace.times,
-                                    &pct,
-                                    max_points,
-                                ));
-                            }
-                        }
-                        controlled.waveforms
-                    }
-                    Err(e) => return error_response(e.to_string()),
-                }
-            }
-            _ => {
-                solver_name = "jouleon_core::switching_transient";
-                match circuit.switching_transient(&opts, x0.as_deref()) {
-                    Ok(r) => r,
-                    Err(e) => return error_response(e.to_string()),
-                }
-            }
-        }
-    } else {
-        solver_name = "jouleon_core::switching_transient";
-        match circuit.switching_transient(&opts, x0.as_deref()) {
-            Ok(r) => r,
-            Err(e) => return error_response(e.to_string()),
-        }
+    let first = match &pi {
+        Some(pi) => circuit
+            .switching_transient_controlled(
+                &opts,
+                x0.as_deref(),
+                &pi.control_loop,
+                &mut pi.controller(),
+                &mut |_| Control::Continue,
+            )
+            .map(|r| (r.waveforms, Some(r.trace))),
+        None => circuit
+            .switching_transient(&opts, x0.as_deref())
+            .map(|r| (r, None)),
     };
+    let (mut res, mut control_trace) = match first {
+        Ok(r) => r,
+        Err(e) => return error_response(e.to_string()),
+    };
+    let mut solver_name = if control_active {
+        "jouleon_core::switching_transient_controlled"
+    } else {
+        "jouleon_core::switching_transient"
+    };
+
+    let (semiconductor_losses, model) =
+        compute_semiconductor_losses(spec, circuit, &res, t_stop, t_j_c).unzip();
+    let model = model.flatten();
+
+    // With a thermal network a second run follows the temperatures in time. It starts in the steady
+    // state of the losses above, as the heating up takes far longer than the run; all waveforms
+    // are then those of this run. Without a result of it the first run stays.
+    let mut thermal_traces = Vec::new();
+    if let Some(m) = &model {
+        let run = ThermalRunOptions {
+            update_interval: m.update_interval.unwrap_or(t_stop / 200.0).min(t_stop),
+            start: ThermalStart::Nodes(m.steady.clone()),
+            average_from: 0.0,
+            record_nodes: (0..m.node_names.len()).collect(),
+        };
+        let mut controller = pi.as_ref().map(PiLoop::controller);
+        let control = match (&pi, &mut controller) {
+            (Some(pi), Some(c)) => Some((&pi.control_loop, c as &mut dyn Controller)),
+            _ => None,
+        };
+        if let Ok(r) = switching_transient_thermal(
+            circuit,
+            &m.devices,
+            &m.thermal,
+            &run,
+            &opts,
+            x0.as_deref(),
+            control,
+            &mut |_| Control::Continue,
+        ) {
+            thermal_traces = node_series(&r.thermal, &m.node_names, max_points);
+            control_trace = control_trace.map(|_| r.control);
+            res = r.waveforms;
+            solver_name = "jouleon_core::switching_transient_thermal";
+        }
+    }
+    let heating = model.as_ref().and_then(|m| heating_output(m, max_points));
+
+    let mut control_signals = Vec::new();
+    if let (Some(pi), Some(trace)) = (&pi, &control_trace) {
+        if let Some(duties) = trace.duties.first() {
+            if !trace.times.is_empty() && trace.times.len() == duties.len() {
+                let pct: Vec<f64> = duties.iter().map(|d| d * 100.0).collect();
+                control_signals.push(build_series(
+                    format!("D({})", pi.gate_name),
+                    pi.gate_name.clone(),
+                    "%",
+                    &trace.times,
+                    &pct,
+                    max_points,
+                ));
+            }
+        }
+    }
 
     let times = &res.times;
     let mut node_voltages = Vec::new();
@@ -763,7 +882,6 @@ fn run_transient(
         ));
     }
 
-    let semiconductor_losses = compute_semiconductor_losses(spec, circuit, &res, t_stop, t_j_c);
     let thermal_nodes = semiconductor_losses
         .as_ref()
         .map(|s| s.thermal_nodes.clone())
@@ -778,7 +896,8 @@ fn run_transient(
             element_currents,
             control_signals,
             control_active,
-            thermal_traces: Vec::new(),
+            thermal_traces,
+            heating,
             thermal_nodes,
             t_stop,
             semiconductor_losses,
@@ -804,7 +923,7 @@ fn compute_semiconductor_losses(
     res: &SwitchingResult,
     t_stop: f64,
     t_j_c: f64,
-) -> Option<SemiconductorLossOutput> {
+) -> Option<(SemiconductorLossOutput, Option<ThermalModel>)> {
     let mut devices: Vec<DeviceSpec> = Vec::new();
     let mut kinds: Vec<String> = Vec::new();
     let mut f_sw_min: Option<f64> = None;
@@ -1004,6 +1123,7 @@ fn compute_semiconductor_losses(
             &heat_sources,
             &device_heats,
             t_amb,
+            f_sw_min,
         ) {
             return Some(coupled);
         }
@@ -1025,7 +1145,7 @@ fn compute_semiconductor_losses(
         })
         .collect();
 
-    Some(SemiconductorLossOutput {
+    let output = SemiconductorLossOutput {
         window_s: cl.period,
         t_j_c: t_j,
         coupled: false,
@@ -1036,7 +1156,8 @@ fn compute_semiconductor_losses(
         p_dissipated_w: cl.power.p_dissipated,
         devices: entries,
         thermal_nodes: Vec::new(),
-    })
+    };
+    Some((output, None))
 }
 
 fn is_ambient_node(name: &str) -> bool {
@@ -1495,6 +1616,7 @@ fn run_pure_thermal(spec: &CircuitSpec, analysis: &AnalysisKind) -> SimulationRe
                     control_signals: Vec::new(),
                     control_active: false,
                     thermal_traces,
+                    heating: None,
                     thermal_nodes: final_scalars,
                     t_stop: effective_t_stop,
                     semiconductor_losses: None,
@@ -1529,7 +1651,8 @@ fn solve_coupled_thermal(
     heat_sources: &[(&str, &str, f64)],
     device_heats: &HashMap<String, String>,
     t_ambient: f64,
-) -> Option<SemiconductorLossOutput> {
+    f_sw_min: Option<f64>,
+) -> Option<(SemiconductorLossOutput, Option<ThermalModel>)> {
     let mut node_index: HashMap<String, usize> = HashMap::new();
     let mut node_names: Vec<String> = Vec::new();
     let mut resolve_end = |raw: &str| -> ThermalEnd {
@@ -1680,8 +1803,9 @@ fn solve_coupled_thermal(
             }
             let mut thermal_nodes = Vec::new();
             let mut below_abs_zero = false;
-            if let Ok(all_temps) = net.temperatures(&p_per_node, t_ambient) {
-                for (name, temp) in node_names.iter().zip(all_temps) {
+            let steady = net.temperatures(&p_per_node, t_ambient).ok();
+            if let Some(all_temps) = &steady {
+                for (name, &temp) in node_names.iter().zip(all_temps) {
                     if temp < T_ABS_ZERO {
                         below_abs_zero = true;
                     }
@@ -1730,7 +1854,20 @@ fn solve_coupled_thermal(
                 })
                 .collect();
 
-            Some(SemiconductorLossOutput {
+            let model = steady.map(|steady| ThermalModel {
+                losses: tr.losses.devices.iter().map(|d| d.losses.total()).collect(),
+                thermal: CircuitThermal {
+                    network: net,
+                    device_nodes,
+                    t_ambient,
+                    options: FixedPointOptions::default(),
+                },
+                devices: devices.to_vec(),
+                node_names,
+                steady,
+                update_interval: f_sw_min.map(|f| 1.0 / f),
+            });
+            let output = SemiconductorLossOutput {
                 window_s: tr.losses.period,
                 t_j_c: max_tj,
                 coupled: true,
@@ -1741,7 +1878,8 @@ fn solve_coupled_thermal(
                 p_dissipated_w: tr.losses.power.p_dissipated,
                 devices: entries,
                 thermal_nodes,
-            })
+            };
+            Some((output, model))
         }
         Err(jouleon_core::Error::ThermalRunaway { device, t_j }) => {
             let name = devices
@@ -1763,7 +1901,7 @@ fn solve_coupled_thermal(
                     t_j_c: t_ambient,
                 })
                 .collect();
-            Some(SemiconductorLossOutput {
+            let output = SemiconductorLossOutput {
                 window_s: cl.period,
                 t_j_c: t_j,
                 coupled: true,
@@ -1774,7 +1912,8 @@ fn solve_coupled_thermal(
                 p_dissipated_w: cl.power.p_dissipated,
                 devices: entries,
                 thermal_nodes: Vec::new(),
-            })
+            };
+            Some((output, None))
         }
         Err(_) => None,
     }

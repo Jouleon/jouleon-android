@@ -453,6 +453,116 @@ mod tests {
         );
     }
 
+    fn run_template(name: &str, t_stop: f64, extra: &str) -> model::TransientOutput {
+        let circuit = |template: &str| {
+            let tpl = templates::build_template(&TemplateRequest {
+                template: template.into(),
+                param_a: Some(24.0),
+                param_b: Some(12.0),
+                f_sw: Some(50_000.0),
+            });
+            tpl.circuit.unwrap()
+        };
+        let mut c = circuit(name);
+        if !extra.is_empty() {
+            let parts = circuit(extra).components;
+            c.components
+                .extend(parts.into_iter().filter(|p| p.kind.is_thermal()));
+        }
+        let resp = sim::run_simulation(&SimulationRequest {
+            circuit: c,
+            analysis: AnalysisKind::Transient {
+                t_stop,
+                max_points: 2000,
+                use_dc_initial: false,
+                t_j_c: 25.0,
+            },
+        });
+        assert!(resp.ok, "{name}: {:?}", resp.error);
+        resp.transient.unwrap()
+    }
+
+    fn trace<'a>(traces: &'a [model::SignalSeries], label: &str) -> &'a model::SignalSeries {
+        traces.iter().find(|s| s.label == label).expect(label)
+    }
+
+    /// Independent verification of the heating: one heat capacity C = 2.5 J/K behind R = 6 K/W gives
+    /// T_HS(t) = T_amb + R·P·(1 − exp(−t/(R·C))), and a junction without heat capacity stands
+    /// R_jh·P_j above the heat sink at once.
+    #[test]
+    fn heating_of_a_circuit_matches_the_closed_form() {
+        let tr = run_template("buck_thermal", 2e-3, "");
+        let losses = tr.semiconductor_losses.unwrap();
+        let p = |id: &str| losses.devices.iter().find(|d| d.id == id).unwrap().total_w;
+        let heating = tr.heating.expect("a heat capacity gives a heating curve");
+        assert!((heating.t_stop - 5.0 * 15.0).abs() < 1e-9);
+        let (hs, q1) = (
+            trace(&heating.traces, "T(HS)"),
+            trace(&heating.traces, "T(Q1)"),
+        );
+        assert_eq!(hs.unit, "°C");
+        assert!((hs.values[0] - 40.0).abs() < 1e-9);
+        for (&t, &v) in hs.times.iter().zip(&hs.values) {
+            let expected = 40.0 + 6.0 * (p("Q1") + p("D1")) * (1.0 - (-t / 15.0_f64).exp());
+            assert!(
+                (v - expected).abs() < 1e-6,
+                "T(HS) at {t} s: {v}, {expected}"
+            );
+        }
+        let end = |s: &model::SignalSeries| *s.values.last().unwrap();
+        assert!((end(q1) - end(hs) - 12.0 * p("Q1")).abs() < 1e-6);
+    }
+
+    /// The temperatures in the run start in the steady state of the loss panel; the heat sink stores
+    /// far too much to move in 2 ms. A junction without heat capacity stands R·P above it with the loss P
+    /// of each switching period, so its mean over the loss window (the second half) gives the loss back.
+    #[test]
+    fn temperatures_of_a_run_follow_the_losses() {
+        let tr = run_template("buck_thermal", 2e-3, "");
+        let losses = tr.semiconductor_losses.as_ref().unwrap();
+        let steady_hs = losses.thermal_nodes.iter().find(|n| n.name == "HS");
+        let steady_hs = steady_hs.unwrap().value;
+        let hs = trace(&tr.thermal_traces, "T(HS)");
+        assert!((hs.values[0] - steady_hs).abs() < 1e-9);
+        assert!(hs.max - hs.min < 0.05, "{} to {}", hs.min, hs.max);
+
+        for (id, r_th) in [("Q1", 12.0), ("D1", 18.0)] {
+            let t = trace(&tr.thermal_traces, &format!("T({id})"));
+            assert!(t.max > t.min, "the start-up current heats {id}");
+            let (mut area, mut span) = (0.0, 0.0);
+            for k in 1..t.times.len() {
+                if t.times[k - 1] >= 1e-3 {
+                    let h = t.times[k] - t.times[k - 1];
+                    area += 0.5 * h * (t.values[k] + t.values[k - 1] - 2.0 * steady_hs);
+                    span += h;
+                }
+            }
+            let p = losses.devices.iter().find(|d| d.id == id).unwrap().total_w;
+            let p_trace = area / span / r_th;
+            assert!((p_trace / p - 1.0).abs() < 0.03, "{id}: {p_trace} W, {p} W");
+        }
+    }
+
+    #[test]
+    fn temperatures_need_a_thermal_network() {
+        let tr = run_template("buck_converter", 1e-3, "");
+        assert!(tr.thermal_traces.is_empty() && tr.heating.is_none());
+    }
+
+    /// The second run with temperatures keeps the controller: it starts again from its first state.
+    #[test]
+    fn regulated_converter_shows_duty_cycle_and_temperatures() {
+        let plain = run_template("buck_regulated", 8e-3, "");
+        let hot = run_template("buck_regulated", 8e-3, "buck_thermal");
+        assert!(hot.control_active && !trace(&hot.thermal_traces, "T(Q1)").values.is_empty());
+        let out = |tr: &model::TransientOutput| {
+            *trace(&tr.node_voltages, "V(OUT)").values.last().unwrap()
+        };
+        assert!((out(&hot) - 12.0).abs() < 0.2 && (out(&plain) - 12.0).abs() < 0.2);
+        let duty = |tr: &model::TransientOutput| trace(&tr.control_signals, "D(Q1)").values[0];
+        assert!((duty(&hot) - duty(&plain)).abs() < 0.5);
+    }
+
     /// Independent verification: closed-loop PI controller regulates a 24 V -> 12 V buck
     /// converter starting from duty=0.25 up to V(OUT) ~= 12 V and emits the D(Q1) trace.
     #[test]
