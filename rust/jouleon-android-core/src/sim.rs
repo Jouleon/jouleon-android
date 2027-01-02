@@ -1090,9 +1090,12 @@ fn compute_semiconductor_losses(
         25.0
     };
     // Average over the last whole periods inside the steady-state second half: of the switches or, if nothing
-    // switches, of the sources.
+    // switches, of the sources. A source whose period does not fit into that half has no steady state in the run.
     let t_end = *res.times.last()?;
-    let t_start = if let Some(period) = f_sw_min.map(|f| 1.0 / f).or_else(|| source_period(spec)) {
+    let t_start = if let Some(period) = f_sw_min
+        .map(|f| 1.0 / f)
+        .or_else(|| source_period(spec).filter(|t| *t <= 0.5 * t_stop))
+    {
         let whole_periods = ((0.5 * t_stop) / period).floor().max(1.0);
         let span = (whole_periods * period).min(t_end);
         (t_end - span).max(0.0)

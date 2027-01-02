@@ -23,15 +23,19 @@ object RuleVoiceParser {
         }
 
         // Explicit DeviceHeat coupling ("Verluste von Q1 an HS", "Verluste von R1 an CASE")
+        // A target node names a place in the thermal net; "Zeige Verluste von R1" has none and opens the losses.
         val hasDeviceRef = Regex("""\b([qdsmr]\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
-        if ((lower.contains("verlust") || lower.contains("device heat")) &&
+        val heatTarget = Regex("""\b(?:an|auf|zu|nach|at|to)\s+(?:knoten\s+)?([a-z][a-z0-9_]*)""")
+            .find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+            ?.takeUnless { it == hasDeviceRef }
+        val adds = listOf("füge", "hinzu", "add ", "device heat").any { lower.contains(it) }
+        val asksForResistor = hasDeviceRef?.startsWith("R") == true && heatTarget == null && !adds
+        if ((lower.contains("verlust") || lower.contains("device heat")) && !asksForResistor &&
             (hasDeviceRef != null || lower.contains("füge") || lower.contains("an "))
         ) {
             val device = hasDeviceRef
                 ?: circuit.firstHeatingDevice() ?: "Q1"
-            val targetNode = Regex("""\b(?:an|auf|zu|nach|at|to)\s+(?:knoten\s+)?([a-z][a-z0-9_]*)""")
-                .find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
-                ?.takeUnless { it == device } ?: "HS"
+            val targetNode = heatTarget?.takeUnless { it == device } ?: "HS"
             return VoiceCommand.AddComponent(
                 kind = "device_heat",
                 id = Regex("""\b(dh\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT),

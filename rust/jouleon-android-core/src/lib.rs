@@ -629,6 +629,23 @@ mod tests {
         }
     }
 
+    /// A source whose period does not fit into the second half of the run: the mean of that half, here
+    /// 10 W·(1/2 + 1/(4·ω·12.5 ms)) = 5.637 W for a sine of 50 Hz from 12.5 to 25 ms.
+    #[test]
+    fn a_run_shorter_than_two_source_periods() {
+        let sine = model::SourceWaveform::Sine {
+            offset: 0.0,
+            amplitude: 10.0,
+            f: 50.0,
+            phase: 0.0,
+        };
+        let tr = run(heating_resistor(sine, "R1"), 25e-3);
+        let p = tr.semiconductor_losses.unwrap().devices[0].total_w;
+        let omega = 2.0 * std::f64::consts::PI * 50.0;
+        let want = 10.0 * (0.5 + 1.0 / (4.0 * omega * 12.5e-3));
+        assert!((p / want - 1.0).abs() < 5e-3, "{p} instead of {want} W");
+    }
+
     /// Heating with C = 2 J/K: T(t) = 25 + 50·(1 − exp(−t/10 s)), 56.61 °C after one time constant.
     #[test]
     fn a_resistor_heats_up_over_time() {
