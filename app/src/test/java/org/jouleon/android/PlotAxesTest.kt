@@ -1,5 +1,6 @@
 package org.jouleon.android
 
+import org.jouleon.android.bridge.SiFormat
 import org.jouleon.android.bridge.SignalSeries
 import org.jouleon.android.ui.AxisSide
 import org.jouleon.android.ui.PlotAxes
@@ -53,6 +54,24 @@ class PlotAxesTest {
     @Test
     fun `the limit never puts two units on one axis`() {
         assertEquals(3, PlotAxes.build(listOf(vIn, iL, duty), maxAxes = 2).size)
+    }
+
+    @Test
+    fun `splits stop at the limit when several units are shown`() {
+        val volts = listOf(400.0, 12.0, 0.5).map { signal("$it", "V", 0.0, it) }
+        // The widest spread is split once; 12 V and 0.5 V then share the last free axis
+        assertEquals(
+            listOf(listOf("400.0"), listOf("12.0", "0.5"), listOf("I(L1)"), listOf("D(Q1)")),
+            labels(volts + iL + duty),
+        )
+    }
+
+    @Test
+    fun `prefixes change at their limits`() {
+        assertEquals(
+            listOf("", "p", "m", "", "k"),
+            listOf(0.0, 1e-12, 1e-3, 1.0, 1e3).map { SiFormat.prefixFor(it).second },
+        )
     }
 
     @Test

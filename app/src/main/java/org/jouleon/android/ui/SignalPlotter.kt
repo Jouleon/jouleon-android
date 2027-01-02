@@ -948,8 +948,11 @@ private class ScopeFrame(
         return if (own.isEmpty()) 0f else own.sumOf { widths[it].toDouble() }.toFloat() + 1.5f * gap
     }
 
-    /** Dots in the colours of the signals name the axis as soon as there is more than one. */
-    fun dots(axis: PlotAxis): Int = if (axes.size > 1) axis.series.size else 0
+    /**
+     * Dots in the colours of the signals name the axis as soon as there is more than one; at most
+     * six, so that the head does not take the width from the grid.
+     */
+    fun dots(axis: PlotAxis): Int = if (axes.size > 1) axis.series.size.coerceAtMost(6) else 0
 
     fun headWidth(axis: PlotAxis): Float = paint.measureText(axis.scale.unitLabel) + dots(axis) * dotPitch
 
