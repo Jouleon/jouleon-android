@@ -137,8 +137,8 @@ pub enum ComponentKind {
     ThermalCapacitor { c_th: f64 },
     /// Ambient temperature reference in °C (connected to `"TAMB"` / `"AMBIENT"`).
     ThermalAmbient { t_amb_c: f64 },
-    /// Explicit semiconductor loss coupling ("Verluste des Halbleiters"): injects the losses of
-    /// electrical device `device` (e.g. `"Q1"`, `"D1"`) into thermal node `node_a`.
+    /// Loss coupling ("Verluste des Bauteils"): injects the losses of the semiconductor or resistor
+    /// `device` (e.g. `"Q1"`, `"D1"`, `"R1"`) into thermal node `node_a`. An unknown name is an error.
     DeviceHeat { device: String },
     /// Fixed temperature boundary condition in °C (e.g. cold plate / coolant) at thermal node `node_a`.
     FixedTemperature { t_c: f64 },
@@ -181,6 +181,17 @@ impl ComponentKind {
                 | ComponentKind::DeviceHeat { .. }
                 | ComponentKind::FixedTemperature { .. }
                 | ComponentKind::HeatSource { .. }
+        )
+    }
+
+    /// True for the components whose losses a [`ComponentKind::DeviceHeat`] can bring into the thermal network.
+    pub fn has_losses(&self) -> bool {
+        matches!(
+            self,
+            ComponentKind::Mosfet { .. }
+                | ComponentKind::Switch { .. }
+                | ComponentKind::Diode { .. }
+                | ComponentKind::Resistor { .. }
         )
     }
 
@@ -460,7 +471,7 @@ pub struct SemiconductorLossOutput {
     /// Optional thermal warning (e.g. runaway or high T_j).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
-    /// Total semiconductor loss (conduction + switching + recovery) in W.
+    /// Total semiconductor loss (conduction + switching + recovery) in W, without the resistors of `devices`.
     pub total_w: f64,
     /// Net average power delivered by all sources over the window in W.
     pub p_sources_w: f64,
@@ -473,12 +484,13 @@ pub struct SemiconductorLossOutput {
     pub thermal_nodes: Vec<NamedScalar>,
 }
 
-/// Period-average losses of one semiconductor device (MOSFET, switch, or diode) in W.
+/// Period-average losses in W of one semiconductor device (MOSFET, switch, or diode) or of a resistor that heats
+/// the thermal network.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceLossEntry {
     /// Component identifier (e.g. `"Q1"`, `"D1"`).
     pub id: String,
-    /// Device category label (`"MOSFET"`, `"Switch"`, `"Diode"`).
+    /// Device category label (`"MOSFET"`, `"Switch"`, `"Diode"`, `"Resistor"`).
     pub kind: String,
     /// Conduction loss in W.
     pub conduction_w: f64,
@@ -486,7 +498,7 @@ pub struct DeviceLossEntry {
     pub switching_w: f64,
     /// Total device loss in W (`conduction_w + switching_w`).
     pub total_w: f64,
-    /// Junction temperature T_j of this device in °C (coupled or fixed).
+    /// Junction temperature T_j of this device in °C (coupled or fixed); temperature of the body of a resistor.
     #[serde(default = "default_t_j_c")]
     pub t_j_c: f64,
 }

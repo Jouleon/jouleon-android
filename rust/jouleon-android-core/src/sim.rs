@@ -19,11 +19,17 @@ use jouleon_core::circuit::{
     SwitchingResult, Waveform,
 };
 use jouleon_core::coupling::FixedPointOptions;
-use jouleon_core::losses::{DiodeParams, EnergyScaling, FreewheelData, MosfetParams};
+use jouleon_core::losses::{
+    DiodeParams, EnergyScaling, FreewheelData, MosfetParams, ResistorParams,
+};
 use jouleon_core::thermal::ThermalNetwork;
 
-/// Absolute zero in °C (`jouleon-core` v5.1.0 refuses temperatures below this).
+/// Absolute zero in °C (`jouleon-core` refuses temperatures below this).
 const T_ABS_ZERO: f64 = -273.15;
+
+/// [`DeviceLossEntry::kind`] of a resistor that heats the thermal network. It has no junction and does not count as
+/// semiconductor loss.
+const RESISTOR_KIND: &str = "Resistor";
 
 use crate::model::{
     AcOutput, AnalysisKind, BodeSeries, CircuitSpec, ComponentCurrent, ComponentKind, DcOutput,
@@ -133,9 +139,7 @@ pub fn build_core_circuit(spec: &CircuitSpec) -> Result<(Circuit, Vec<String>), 
                 continue;
             }
             ComponentKind::DeviceHeat { device } => {
-                if device.trim().is_empty() {
-                    return Err(format!("{id}.device must name a semiconductor (e.g. Q1)"));
-                }
+                check_heating_device(spec, id, device)?;
                 continue;
             }
             ComponentKind::FixedTemperature { t_c } => {
@@ -931,8 +935,24 @@ fn run_transient(
     }
 }
 
+/// Longest period in s of the sine and pulse sources.
+fn source_period(spec: &CircuitSpec) -> Option<f64> {
+    (spec.components.iter())
+        .filter_map(|c| match &c.kind {
+            ComponentKind::VoltageSource { waveform }
+            | ComponentKind::CurrentSource { waveform } => match waveform {
+                SourceWaveform::Pulse { period, .. } => Some(*period),
+                SourceWaveform::Sine { f, .. } => Some(1.0 / f),
+                _ => None,
+            },
+            _ => None,
+        })
+        .filter(|t| t.is_finite() && *t > 0.0)
+        .reduce(f64::max)
+}
+
 /// Evaluates conduction, switching, and reverse-recovery losses for all MOSFETs, switches, and
-/// diodes in the circuit exclusively via [`jouleon_core::circuit::losses::circuit_losses`].
+/// diodes in the circuit, and the losses of every resistor that heats the thermal network, exclusively via [`jouleon_core::circuit::losses::circuit_losses`].
 fn compute_semiconductor_losses(
     spec: &CircuitSpec,
     circuit: &Circuit,
@@ -943,6 +963,12 @@ fn compute_semiconductor_losses(
     let mut devices: Vec<DeviceSpec> = Vec::new();
     let mut kinds: Vec<String> = Vec::new();
     let mut f_sw_min: Option<f64> = None;
+    let heats = |id: &str| {
+        (spec.components.iter()).any(|c| match &c.kind {
+            ComponentKind::DeviceHeat { device } => device.trim().eq_ignore_ascii_case(id.trim()),
+            _ => false,
+        })
+    };
 
     for comp in &spec.components {
         match &comp.kind {
@@ -984,6 +1010,7 @@ fn compute_semiconductor_losses(
                     diode: Some((format!("{}.body", comp.id), body)),
                     v_commutation: None,
                     c_oss: 0.0,
+                    resistor: None,
                 });
                 kinds.push("MOSFET".into());
             }
@@ -1014,6 +1041,7 @@ fn compute_semiconductor_losses(
                     diode: None,
                     v_commutation: None,
                     c_oss: 0.0,
+                    resistor: None,
                 });
                 kinds.push("Switch".into());
             }
@@ -1039,8 +1067,14 @@ fn compute_semiconductor_losses(
                     diode: Some((comp.id.clone(), diode)),
                     v_commutation: None,
                     c_oss: 0.0,
+                    resistor: None,
                 });
                 kinds.push("Diode".into());
+            }
+            ComponentKind::Resistor { r } if heats(&comp.id) => {
+                let params = ResistorParams::constant(*r);
+                devices.push(DeviceSpec::of_resistor(&comp.id, &comp.id, params));
+                kinds.push(RESISTOR_KIND.into());
             }
             _ => {}
         }
@@ -1055,10 +1089,10 @@ fn compute_semiconductor_losses(
     } else {
         25.0
     };
-    // Average over the last whole switching periods inside the steady-state second half.
+    // Average over the last whole periods inside the steady-state second half: of the switches or, if nothing
+    // switches, of the sources.
     let t_end = *res.times.last()?;
-    let t_start = if let Some(f_sw) = f_sw_min {
-        let period = 1.0 / f_sw;
+    let t_start = if let Some(period) = f_sw_min.map(|f| 1.0 / f).or_else(|| source_period(spec)) {
         let whole_periods = ((0.5 * t_stop) / period).floor().max(1.0);
         let span = (whole_periods * period).min(t_end);
         (t_end - span).max(0.0)
@@ -1147,7 +1181,7 @@ fn compute_semiconductor_losses(
 
     let t_js = vec![t_j; devices.len()];
     let cl = circuit_losses(circuit, res, (t_start, t_end), &devices, &t_js).ok()?;
-    let entries = cl
+    let entries: Vec<DeviceLossEntry> = cl
         .devices
         .iter()
         .zip(kinds)
@@ -1167,13 +1201,21 @@ fn compute_semiconductor_losses(
         coupled: false,
         t_ambient_c: ambient_opt,
         warning: None,
-        total_w: cl.total(),
+        total_w: semiconductor_total(&entries),
         p_sources_w: cl.power.p_sources,
         p_dissipated_w: cl.power.p_dissipated,
         devices: entries,
         thermal_nodes: Vec::new(),
     };
     Some((output, None))
+}
+
+/// Sum of the losses of the semiconductors in W, without the resistors.
+fn semiconductor_total(entries: &[DeviceLossEntry]) -> f64 {
+    (entries.iter())
+        .filter(|e| e.kind != RESISTOR_KIND)
+        .map(|e| e.total_w)
+        .sum()
 }
 
 fn is_ambient_node(name: &str) -> bool {
@@ -1199,6 +1241,26 @@ enum ThermalEnd {
     Free(usize),
     Ambient,
     Fixed(f64),
+}
+
+/// Errors unless `device` names a semiconductor or a resistor of `spec` (upper and lower case are equal), whose
+/// losses the symbol `id` can bring into the thermal network.
+fn check_heating_device(spec: &CircuitSpec, id: &str, device: &str) -> Result<(), String> {
+    let device = device.trim();
+    if device.is_empty() {
+        return Err(format!(
+            "{id}: device must name a semiconductor or a resistor (e.g. Q1 or R1)"
+        ));
+    }
+    let found = (spec.components.iter())
+        .any(|c| c.kind.has_losses() && c.id.trim().eq_ignore_ascii_case(device));
+    if found {
+        Ok(())
+    } else {
+        Err(format!(
+            "{id}: there is no semiconductor or resistor {device} in the circuit"
+        ))
+    }
 }
 
 /// Validates parameter ranges and 2-pin connectivity rules (`jouleon-io` v14.1.0) for all thermal
@@ -1264,28 +1326,13 @@ fn validate_thermal_components(spec: &CircuitSpec) -> Result<(), String> {
                 }
             }
             ComponentKind::DeviceHeat { device } => {
-                if device.trim().is_empty() {
-                    return Err(format!("{id}: device must name a semiconductor (e.g. Q1)"));
-                }
+                check_heating_device(spec, id, device)?;
             }
             ComponentKind::FixedTemperature { .. } => {}
             _ => {}
         }
     }
     Ok(())
-}
-
-/// Gives the nodes with a heat capacity the first numbers. `ThermalNetwork::time_constant_sum` of
-/// jouleon-core 5.1.0 takes the wrong resistance when a node without one comes before them; with this
-/// order its result is right. Not needed after that is fixed there.
-fn register_capacities<'a>(
-    caps: impl Iterator<Item = (&'a str, &'a str, f64)>,
-    resolve_end: &mut impl FnMut(&str) -> ThermalEnd,
-) {
-    for (a, b, _) in caps {
-        resolve_end(a);
-        resolve_end(b);
-    }
 }
 
 struct StandaloneThermal {
@@ -1342,15 +1389,6 @@ fn build_standalone_thermal(spec: &CircuitSpec) -> Result<StandaloneThermal, Str
         ThermalEnd::Free(idx)
     };
 
-    register_capacities(
-        spec.components.iter().filter_map(|c| match c.kind {
-            ComponentKind::ThermalCapacitor { c_th } => {
-                Some((c.node_a.as_str(), c.node_b.as_str(), c_th))
-            }
-            _ => None,
-        }),
-        &mut resolve_end,
-    );
     let mut edges = Vec::new();
     let mut caps = Vec::new();
     let mut sources = Vec::new();
@@ -1447,7 +1485,7 @@ fn build_standalone_thermal(spec: &CircuitSpec) -> Result<StandaloneThermal, Str
         }
     }
 
-    // Verify steady-state temperatures stay above absolute zero (`jouleon-core` v5.1.0 rule).
+    // Verify steady-state temperatures stay above absolute zero (rule of `jouleon-core`).
     if n_nodes > 0 {
         let zeros = vec![0.0; n_nodes];
         let steady = net
@@ -1501,7 +1539,7 @@ fn validate_pure_thermal(spec: &CircuitSpec) -> ValidationReport {
     }
 }
 
-/// Runs a standalone thermal network without electrical devices using `jouleon-core` v5.1.0
+/// Runs a standalone thermal network without electrical devices using `jouleon-core`
 /// (`ThermalNetwork::temperatures`, `ThermalNetwork::time_constant_sum`, `heating_times`, `heating_curve`).
 fn run_pure_thermal(spec: &CircuitSpec, analysis: &AnalysisKind) -> SimulationResponse {
     let st = match build_standalone_thermal(spec) {
@@ -1710,7 +1748,6 @@ fn solve_coupled_thermal(
         ThermalEnd::Free(idx)
     };
 
-    register_capacities(thermal_caps.iter().copied(), &mut resolve_end);
     // Mount every semiconductor device onto its DeviceHeat node (or its own name by default).
     let mut device_nodes = Vec::with_capacity(devices.len());
     for dev in devices {
@@ -1870,7 +1907,9 @@ fn solve_coupled_thermal(
             }
             thermal_nodes.sort_by(|a, b| a.name.cmp(&b.name));
 
-            let max_tj = tr.t_j.iter().copied().fold(t_ambient, f64::max);
+            let max_tj = (tr.t_j.iter().zip(kinds))
+                .filter(|(_, kind)| *kind != RESISTOR_KIND)
+                .fold(t_ambient, |max, (&t, _)| max.max(t));
             let warning = if max_tj > 150.0 {
                 Some(format!(
                     "Hohe Sperrschichttemperatur: max T_j = {max_tj:.1} °C"
@@ -1878,7 +1917,7 @@ fn solve_coupled_thermal(
             } else {
                 None
             };
-            let entries = tr
+            let entries: Vec<DeviceLossEntry> = tr
                 .losses
                 .devices
                 .iter()
@@ -1913,7 +1952,7 @@ fn solve_coupled_thermal(
                 coupled: true,
                 t_ambient_c: Some(t_ambient),
                 warning,
-                total_w: tr.losses.total(),
+                total_w: semiconductor_total(&entries),
                 p_sources_w: tr.losses.power.p_sources,
                 p_dissipated_w: tr.losses.power.p_dissipated,
                 devices: entries,
@@ -1928,7 +1967,7 @@ fn solve_coupled_thermal(
                 .unwrap_or("device");
             let t_js = vec![t_ambient; devices.len()];
             let cl = circuit_losses(circuit, res, window, devices, &t_js).ok()?;
-            let entries = cl
+            let entries: Vec<DeviceLossEntry> = cl
                 .devices
                 .iter()
                 .zip(kinds)
@@ -1947,7 +1986,7 @@ fn solve_coupled_thermal(
                 coupled: true,
                 t_ambient_c: Some(t_ambient),
                 warning: Some(format!("Thermal Runaway an {name} (>{t_j:.0} °C)!")),
-                total_w: cl.total(),
+                total_w: semiconductor_total(&entries),
                 p_sources_w: cl.power.p_sources,
                 p_dissipated_w: cl.power.p_dissipated,
                 devices: entries,

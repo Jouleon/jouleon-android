@@ -36,7 +36,7 @@ enum class DrawTool(
     THERMAL_RESISTOR("Wärmewiderstand, Kühlkörper (10 K/W): ziehen oder tippen", "Thermal resistance, heat sink (10 K/W): drag or tap", "thermal_resistor", isThermal = true),
     THERMAL_CAPACITOR("Wärmekapazität (2 J/K): ziehen oder tippen", "Heat capacity (2 J/K): drag or tap", "thermal_capacitor", isThermal = true),
     THERMAL_AMBIENT("Umgebungstemperatur (25 °C): ziehen oder tippen", "Ambient temperature (25 °C): drag or tap", "thermal_ambient", isThermal = true),
-    DEVICE_HEAT("Verluste des Halbleiters Q1: ziehen oder tippen", "Losses of semiconductor Q1: drag or tap", "device_heat", isThermal = true),
+    DEVICE_HEAT("Verluste von Halbleiter oder Widerstand: ziehen oder tippen", "Losses of a semiconductor or resistor: drag or tap", "device_heat", isThermal = true),
     FIXED_TEMP("Feste Temperatur (60 °C): ziehen oder tippen", "Fixed temperature (60 °C): drag or tap", "fixed_temperature", isThermal = true),
     HEAT_SOURCE("Wärmequelle (5 W): ziehen oder tippen", "Heat source (5 W): drag or tap", "heat_source", isThermal = true),
     DELETE("Löschen: Bauteil, Leitung oder Masse antippen", "Delete: tap a part, a wire or a ground"),
@@ -1094,10 +1094,7 @@ object TouchSchematicEngine {
         DrawTool.THERMAL_CAPACITOR -> ComponentKind.ThermalCapacitor(cTh = 2.0)
         DrawTool.THERMAL_AMBIENT -> ComponentKind.ThermalAmbient(tAmbC = 25.0)
         DrawTool.DEVICE_HEAT -> {
-            val dev = circuit.components.firstOrNull {
-                it.kind is ComponentKind.Mosfet || it.kind is ComponentKind.Diode || it.kind is ComponentKind.Switch
-            }?.id ?: "Q1"
-            ComponentKind.DeviceHeat(device = dev)
+            ComponentKind.DeviceHeat(device = circuit.firstHeatingDevice() ?: "Q1")
         }
         DrawTool.FIXED_TEMP -> ComponentKind.FixedTemperature(tC = 60.0)
         DrawTool.HEAT_SOURCE -> ComponentKind.HeatSource(pW = 5.0)

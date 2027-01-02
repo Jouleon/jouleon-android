@@ -144,7 +144,7 @@ fun ComponentEditDialog(
                     label = {
                         Text(
                             when (component.kind) {
-                                is ComponentKind.DeviceHeat -> s.fieldSemiconductorId
+                                is ComponentKind.DeviceHeat -> s.fieldHeatingDeviceId
                                 is ComponentKind.PiController -> s.fieldPiSetpoint
                                 is ComponentKind.Mosfet, is ComponentKind.Switch -> s.fieldSwitchFreq
                                 else -> s.fieldValue

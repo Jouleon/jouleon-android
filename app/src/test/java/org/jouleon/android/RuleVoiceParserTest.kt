@@ -147,6 +147,11 @@ class RuleVoiceParserTest {
         assertEquals("Q1", dhAdd.targetDevice)
         assertEquals("HS", dhAdd.nodeA)
 
+        val ofResistor = RuleVoiceParser.parse("Verluste von R1 an CASE", empty) as VoiceCommand.AddComponent
+        assertEquals("device_heat", ofResistor.kind)
+        assertEquals("R1", ofResistor.targetDevice)
+        assertEquals("CASE", ofResistor.nodeA)
+
         val tf = RuleVoiceParser.parse("Feste Temperatur 60 Grad an CP", empty)
         assertTrue(tf is VoiceCommand.AddComponent)
         val tfAdd = tf as VoiceCommand.AddComponent

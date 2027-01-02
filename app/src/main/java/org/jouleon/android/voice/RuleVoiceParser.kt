@@ -22,17 +22,13 @@ object RuleVoiceParser {
             return VoiceCommand.ShowHelp
         }
 
-        // Explicit DeviceHeat coupling ("Verluste von Q1 an HS", "Halbleiterverluste Q1 an CASE")
-        val hasDeviceRef = Regex("""\b([qdsm]\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+        // Explicit DeviceHeat coupling ("Verluste von Q1 an HS", "Verluste von R1 an CASE")
+        val hasDeviceRef = Regex("""\b([qdsmr]\d+)\b""").find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
         if ((lower.contains("verlust") || lower.contains("device heat")) &&
             (hasDeviceRef != null || lower.contains("füge") || lower.contains("an "))
         ) {
             val device = hasDeviceRef
-                ?: circuit.components.firstOrNull {
-                    it.kind is org.jouleon.android.bridge.ComponentKind.Mosfet ||
-                        it.kind is org.jouleon.android.bridge.ComponentKind.Diode ||
-                        it.kind is org.jouleon.android.bridge.ComponentKind.Switch
-                }?.id ?: "Q1"
+                ?: circuit.firstHeatingDevice() ?: "Q1"
             val targetNode = Regex("""\b(?:an|auf|zu|nach|at|to)\s+(?:knoten\s+)?([a-z][a-z0-9_]*)""")
                 .find(lower)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
                 ?.takeUnless { it == device } ?: "HS"
