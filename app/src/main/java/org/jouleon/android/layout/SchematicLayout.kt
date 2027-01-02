@@ -59,6 +59,13 @@ object SchematicLayout {
     private const val THERMAL_ROW_STEP_Y = 98f
     private const val THERMAL_COL_STEP = 154f
 
+    /** Space between two parts of a row, enough for the names of both nets. */
+    private const val AUX_PIN_GAP = 40f
+
+    /** Distance of the first lane of a net from its row of thermal or control parts, and of the next one. */
+    private const val AUX_LANE_OFFSET = 30f
+    private const val AUX_LANE_STEP = 10f
+
     fun layout(
         circuit: CircuitSpec,
         customPlacements: Map<String, CustomPinPlacement> = emptyMap(),
@@ -237,7 +244,7 @@ object SchematicLayout {
                 val row = idx / maxPerRow
                 val col = idx % maxPerRow
                 val x0 = MARGIN_LEFT + col * THERMAL_COL_STEP
-                val x1 = x0 + THERMAL_COL_STEP - 28f
+                val x1 = x0 + THERMAL_COL_STEP - AUX_PIN_GAP
                 val y = baseAuxY + row * THERMAL_ROW_STEP_Y
                 val pinA = GridPoint(x0, y)
                 val pinB = GridPoint(x1, y)
@@ -255,18 +262,26 @@ object SchematicLayout {
                 auxPins.getOrPut(nb) { mutableListOf() }.add(pinB)
                 bottomY = max(bottomY, y + 66f)
             }
-            for ((aNet, pts) in auxPins) {
-                if (pts.isEmpty()) continue
-                val first = pts.first()
-                badges += NetBadge(aNet, first, isGround = false)
-                if (pts.size >= 2) {
-                    for (i in 1 until pts.size) {
-                        val a = pts[i - 1]
-                        val b = pts[i]
-                        if (kotlin.math.abs(a.y - b.y) < 1f) {
-                            wires += WireSegment(aNet, a, b)
-                        }
+            // Each row names its nets once and joins their pins. A straight line through the pin of
+            // another net would join the two nets, so such a net runs in a lane of its own below the row.
+            for (y in auxPins.values.flatten().map { it.y }.distinct()) {
+                val row = auxPins.mapValues { (_, pts) -> pts.filter { it.y == y }.sortedBy { it.x } }
+                    .filterValues { it.isNotEmpty() }
+                var lanes = 0
+                for ((aNet, pts) in row) {
+                    badges += NetBadge(aNet, pts.first(), isGround = false)
+                    val crossesForeignPin = row.any { (net, others) ->
+                        net != aNet && others.any { it.x > pts.first().x && it.x < pts.last().x }
                     }
+                    val line = if (crossesForeignPin) {
+                        val laneY = y + AUX_LANE_OFFSET + lanes++ * AUX_LANE_STEP
+                        pts.map { GridPoint(it.x, laneY) }.also { lane ->
+                            pts.zip(lane).forEach { (pin, corner) -> wires += WireSegment(aNet, pin, corner) }
+                        }
+                    } else {
+                        pts
+                    }
+                    line.zipWithNext { a, b -> wires += WireSegment(aNet, a, b) }
                 }
             }
         }

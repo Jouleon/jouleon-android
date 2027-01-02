@@ -149,6 +149,11 @@ class TouchEditorMoveTest {
     }
 
     @Test
+    fun theLayoutOfATemplateJoinsNoTwoNets() {
+        for (name in templates) assertEquals(name, emptySet<Pair<String, String>>(), sheet(name).pairs().second)
+    }
+
+    @Test
     fun movingAPartOffATouchingPinDrawsTheConnection() {
         val circuit = CircuitSpec(
             "t",
