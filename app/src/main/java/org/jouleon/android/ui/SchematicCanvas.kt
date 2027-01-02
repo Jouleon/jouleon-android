@@ -405,9 +405,9 @@ fun SchematicCanvas(
                         }
 
                         if (!movedPastSlop) {
-                            val groundPin = if (isDrawMode && selectedTool == DrawTool.DELETE) findHitGround(downPos, scene, startFit, 8.dp.toPx()) else null
-                            if (groundPin != null) {
-                                currentOnWireEdit(WireEdit.RemoveGround(groundPin))
+                            val groundPin = if (isDrawMode && selectedTool == DrawTool.DELETE) findHitGround(downPos, scene, startFit, 6.dp.toPx()) else null
+                            if (groundPin != null && groundPin.second < min(wireDist ?: Float.MAX_VALUE, compDist ?: Float.MAX_VALUE)) {
+                                currentOnWireEdit(WireEdit.RemoveGround(groundPin.first))
                             } else if (isOnWire) {
                                 currentOnWireEdit(if (selectedTool == DrawTool.DELETE) WireEdit.Delete(downScene) else WireEdit.Flip(downScene))
                             } else if (isDrawMode) {
@@ -1203,15 +1203,12 @@ private fun pointToSegmentDistance(p: Offset, a: Offset, b: Offset): Float {
     return hypot(p.x - projX, p.y - projY)
 }
 
-/** Pin whose ground symbol is at [tap]. The symbol hangs below the pin; the pin itself belongs to the part. */
-private fun findHitGround(tap: Offset, scene: SchematicScene, fit: FitTransform, tolerance: Float): GridPoint? =
-    scene.badges.filter { it.isGround }.map { it.position to fit.toScreen(it.position) }
-        .filter { (_, pt) ->
-            val symbol = (30f * fit.scale).coerceIn(20f, 44f)
-            abs(tap.x - pt.x) < (17f * fit.scale).coerceIn(12f, 26f) + tolerance &&
-                tap.y > pt.y + symbol * 0.35f && tap.y < pt.y + symbol + tolerance
-        }
-        .minByOrNull { (_, pt) -> hypot(tap.x - pt.x, tap.y - pt.y) }?.first
+/** Place whose ground symbol is at [tap], with the distance to the middle of the symbol, which hangs below it. */
+private fun findHitGround(tap: Offset, scene: SchematicScene, fit: FitTransform, tolerance: Float): Pair<GridPoint, Float>? =
+    scene.badges.filter { it.isGround }.map { badge ->
+        val pin = fit.toScreen(badge.position)
+        badge.position to hypot(tap.x - pin.x, tap.y - pin.y - (20f * fit.scale).coerceIn(14f, 31f))
+    }.minByOrNull { it.second }?.takeIf { it.second < (17f * fit.scale).coerceIn(12f, 26f) + tolerance }
 
 private fun findHitComponent(
     tap: Offset,

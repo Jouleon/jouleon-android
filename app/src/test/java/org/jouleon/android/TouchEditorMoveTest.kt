@@ -582,6 +582,50 @@ class TouchEditorMoveTest {
     }
 
     @Test
+    fun aSenseLineAlongAWireDoesNotHoldItsNetTogether() {
+        val bare = sheet("buck_regulated")
+        val control = bare.circuit.components.first { it.kind is ComponentKind.PiController }.id
+        val load = bare.circuit.components.first { it.kind is ComponentKind.Resistor }.id
+        val drawn = bare.after(bare.wire(bare.pin("$control.A"), bare.pin("$load.A")))
+        val wire = drawn.wires.first { it.net == "OUT" }
+        val at = GridPoint(maxOf(wire.start.x, wire.end.x) - 15f, wire.start.y)
+        var cut = drawn
+        // The sense line lies on the same place; whatever goes first, the load is off in the end.
+        repeat(2) { if (cut.wires.any { w -> w.net.endsWith("OUT") }) cut = cut.after(cut.edit(WireEdit.Delete(at))) }
+        fun net(s: Sheet, id: String) = s.circuit.components.first { it.id == id }.nodeA
+        assertEquals("OUT", net(drawn, load))
+        assertTrue("${cut.circuit.components} ${cut.wires}", net(cut, load) != "OUT")
+        assertEquals("OUT", net(cut, control))
+    }
+
+    @Test
+    fun aMoveLeavesNoOpenEnd() {
+        val circuit = CircuitSpec("t", listOf(r("R1", "IN", "OUT"), r("R2", "OUT", "GND")))
+        val points = listOf(200 to 120, 280 to 120, 280 to 280, 360 to 280, 360 to 200).map { (x, y) -> GridPoint(x.toFloat(), y.toFloat()) }
+        val s = Sheet(circuit, mapOf("R1" to at(80, 120, 200, 120), "R2" to at(360, 200, 480, 200)), points.zipWithNext { a, b -> CustomWire("OUT", a, b) })
+        val moved = s.after(s.edit(WireEdit.Move(GridPoint(280f, 200f), GridPoint(80f, 0f))))
+        assertEquals(setOf(GridPoint(200f, 120f), GridPoint(360f, 120f), GridPoint(360f, 200f)), moved.corners())
+        assertEquals(s.pairs(), moved.pairs())
+    }
+
+    @Test
+    fun aWireOffTheGridGetsNoSmallStep() {
+        val s = sheet("rc_lowpass")
+        val rail = s.wires.first { it.net == "GND" }
+        for (dy in 1..60) {
+            val moved = s.after(s.edit(WireEdit.Move(middle(rail), GridPoint(0f, dy.toFloat()))))
+            val step = moved.wires.flatMap { listOf(it.start.y, it.end.y) }.max() - rail.start.y
+            assertTrue("$dy: $step", step == 0f || step >= 20f)
+        }
+    }
+
+    @Test
+    fun theGroundOfAWholeRailIsNotTakenAwayByOneTap() {
+        val s = sheet("rc_lowpass")
+        assertTrue(s.edit(WireEdit.RemoveGround(s.pin("C1.B"))).refused)
+    }
+
+    @Test
     fun theCornerOfANewWireFollowsTheFinger() {
         val bare = Sheet(corner().circuit, corner().placements, emptyList())
         val a = GridPoint(200f, 120f)

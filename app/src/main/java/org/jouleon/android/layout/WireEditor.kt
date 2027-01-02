@@ -80,11 +80,14 @@ object WireEditor {
 
         /** The wire from contact to contact that [piece] belongs to, with its two ends. */
         private fun chainOf(piece: CustomWire): Triple<List<CustomWire>, GridPoint, GridPoint> {
-            // The end of a sense line on an electrical wire is a contact too. The sense line itself is one
-            // wire up to its pin, also where it runs along a wire of the net that it reads.
-            val others = pieces.filter { key(it) == key(piece) && it.net != piece.net }
-                .takeIf { NetDomain.ofWire(piece.net) != NetDomain.CONTROL }.orEmpty()
-            val stops = pins.map { it.point } + others.flatMap { listOf(it.start, it.end) }
+            val stops = if (NetDomain.ofWire(piece.net) == NetDomain.CONTROL) {
+                // One line from the controller to its end, also where it runs along the net that it reads.
+                pins.filter { it.domain == NetDomain.CONTROL }.map { it.point }
+            } else {
+                // The end of a sense line on an electrical wire is a contact too.
+                pins.map { it.point } +
+                    pieces.filter { key(it) == key(piece) && it.net != piece.net }.flatMap { listOf(it.start, it.end) }
+            }
             val same = pieces.filter { it.net == piece.net }
             val (ahead, b) = TouchSchematicEngine.chainFrom(same, piece, piece.start, stops)
             val (back, a) = TouchSchematicEngine.chainFrom(same, piece, piece.end, stops)
@@ -111,7 +114,7 @@ object WireEditor {
 
         fun move(piece: CustomWire, delta: GridPoint): TouchEditResult {
             val horizontal = abs(piece.start.y - piece.end.y) < 1f
-            if (!horizontal && abs(piece.start.x - piece.end.x) >= 1f) return refused("")
+            if (!horizontal && abs(piece.start.x - piece.end.x) >= 1f) return refused("Schräge Leitung / Sloping wire")
             val from = if (horizontal) piece.start.y else piece.start.x
             val to = target(piece, horizontal, from + if (horizontal) delta.y else delta.x)
             if (abs(to - from) < 1f) return refused("")
@@ -119,10 +122,15 @@ object WireEditor {
 
             var rest = pieces.filter { it !== piece }
             val fresh = mutableListOf(CustomWire(piece.net, moved(piece.start), moved(piece.end)))
+            // Ends that lead nowhere may stay; the move must not leave new ones.
+            val open = pieces.flatMap { listOf(it.start, it.end) }.filter { isOpen(it, pieces) }.toMutableList()
             for (end in listOf(piece.start, piece.end)) {
                 val others = rest.filter { key(it) == key(piece) && (near(it.start, end) || near(it.end, end)) }
                 val onPin = pins.any { near(it.point, end) }
-                if (others.isEmpty() && !onPin) continue
+                if (others.isEmpty() && !onPin) {
+                    open += moved(end)
+                    continue
+                }
                 val only = others.singleOrNull()
                 if (!onPin && only != null && only.net == piece.net && isHorizontal(only) != horizontal) {
                     // The next piece follows: it gets longer or shorter.
@@ -133,25 +141,43 @@ object WireEditor {
                 }
             }
             obstacle(fresh.filterNot { near(it.start, it.end) }, rest, listOf(piece.start, piece.end))?.let { return refused(it) }
-            return done(rest + fresh, "↕ Leitung / Wire")
+            var next = TouchSchematicEngine.splitAtContacts(pins, rest + fresh)
+            while (true) {
+                val loose = next.filter { w -> listOf(w.start, w.end).any { end -> isOpen(end, next) && open.none { near(it, end) } } }
+                if (loose.isEmpty()) break
+                next = next - loose.toSet()
+            }
+            return done(next, "↕ Leitung / Wire")
         }
 
-        /** Where a piece stops: in line with a pin or corner of its net that is close, else on the grid. */
+        /** `true` if only one piece and no pin is at [end]. */
+        private fun isOpen(end: GridPoint, wires: List<CustomWire>) =
+            pins.none { near(it.point, end) } && wires.count { near(it.start, end) || near(it.end, end) } < 2
+
+        /**
+         * Where a piece stops: on the grid or in line with a pin or corner of its net. Grid lines close to
+         * such a line do not count, as they would leave a small step in the wire.
+         */
         private fun target(piece: CustomWire, horizontal: Boolean, raw: Float): Float {
             fun across(p: GridPoint) = if (horizontal) p.y else p.x
             val lines = pins.filter { key(it) == key(piece) }.map { across(it.point) } +
-                pieces.filter { it !== piece && key(it) == key(piece) }.flatMap { listOf(across(it.start), across(it.end)) }
-            val line = lines.minByOrNull { abs(it - raw) }?.takeIf { abs(it - raw) < TouchSchematicEngine.MERGE_RADIUS }
-            return line ?: (round(raw / STEP) * STEP).coerceAtLeast(STEP)
+                pieces.filter { it !== piece && key(it) == key(piece) }.flatMap { listOf(across(it.start), across(it.end)) } +
+                across(piece.start)
+            val grid = (-1..1).map { ((round(raw / STEP) + it) * STEP).coerceAtLeast(STEP) }
+                .filter { g -> lines.none { abs(it - g) < STEP / 2 } }
+            return (lines + grid).minBy { abs(it - raw) }
         }
 
         // --- Flip ------------------------------------------------------------------------------
 
         fun flip(piece: CustomWire): TouchEditResult {
             val (chain, a, b) = chainOf(piece)
-            val path = pathOf(chain, a, b) ?: return refused("")
+            val path = pathOf(chain, a, b) ?: return refused("Geschlossene Schleife / Closed loop")
             val rest = pieces - chain.toSet()
-            val shapes = otherShapes(path)
+            val bodies = scene.components.map { it.pinA to it.pinB }
+            val shapes = otherShapes(path).sortedBy { s ->
+                s.zipWithNext().count { (p, q) -> bodies.any { (u, v) -> WireRouter.crosses(p, q, u, v) } }
+            }
             if (shapes.isEmpty()) return refused("Gerade Leitung: zum Verschieben ziehen / Straight wire: drag it to move it")
             var reason: String? = null
             for (shape in shapes) {
@@ -213,12 +239,10 @@ object WireEditor {
             }
             // Pins that have this net by definition, and a controller that only reads it, keep the name.
             val (fixed, free) = parts.partition { g -> g.pins.any(::hasFixedNet) || g.pins.all { it.domain == NetDomain.CONTROL } && g.pins.isNotEmpty() }
-            val order = circuit.components.map { it.id }
             val keeper = if (fixed.any { g -> g.pins.any(::hasFixedNet) }) {
                 null
             } else {
-                free.filter { it.pins.isNotEmpty() }
-                    .maxWithOrNull(compareBy({ it.pins.size }, { g -> -g.pins.minOf { order.indexOf(it.compId) } }))
+                free.filter { it.pins.isNotEmpty() }.maxWithOrNull(bySize)
             }
             val cut = free.filter { it !== keeper }
             val (nextCircuit, nextWires, names) = rename(cut, kept)
@@ -227,21 +251,50 @@ object WireEditor {
         }
 
         fun removeGround(at: GridPoint): TouchEditResult {
-            val pin = pins.filter { it.domain == NetDomain.ELECTRICAL && it.net == "GND" }
-                .minByOrNull { hypot(it.point.x - at.x, it.point.y - at.y) }
-                ?.takeIf { near(it.point, at) }
-                ?: return refused("Dieser Anschluss ist immer GND / This pin is always GND")
-            val group = groups("GND", pieces).first { g -> g.pins.any { it === pin } }
+            // The automatic layout draws one symbol for the whole rail, which is not at a pin.
+            val group = groups("GND", pieces).find { g ->
+                g.pins.any { near(it.point, at) } || g.wires.any { distanceTo(at, it.start, it.end) < 2.5f }
+            } ?: return refused("Dieser Anschluss ist immer GND / This pin is always GND")
+            if (group.pins.any { !near(it.point, group.pins.first().point) }) {
+                return refused("Mit anderen GND-Pins verbunden: zuerst die Leitung löschen / Joined to other ground pins: delete the wire first")
+            }
             val (nextCircuit, nextWires, names) = rename(listOf(group), pieces)
             return done(nextWires, "GND → ${names.firstOrNull().orEmpty()}", nextCircuit)
         }
 
         private inner class Group(val pins: List<TouchSchematicEngine.Connection>, val wires: List<CustomWire>)
 
-        /** Pins and wires of the net [key] that the drawing joins. */
+        /**
+         * Pins and wires of the net [key] that the drawing joins. A sense line joins nothing: it belongs to
+         * the largest group that it touches, and so does the controller.
+         */
         private fun groups(key: String, wires: List<CustomWire>): List<Group> {
             val ownPins = pins.filter { key(it) == key && !(it.domain == NetDomain.CONTROL && !it.isPinA) }
             val ownWires = wires.filter { key(it) == key }
+            val (sensePins, conductorPins) = ownPins.partition { it.domain == NetDomain.CONTROL }
+            val (senseWires, conductors) = ownWires.partition { NetDomain.ofWire(it.net) == NetDomain.CONTROL }
+            val groups = joined(conductorPins, conductors).toMutableList()
+            for (sense in joined(sensePins, senseWires)) {
+                val ends = sense.points()
+                val reads = groups.filter { g -> g.points().any { p -> ends.any { near(p, it) } } }.maxWithOrNull(bySize)
+                if (reads == null) {
+                    groups += sense
+                } else {
+                    groups[groups.indexOf(reads)] = Group(reads.pins + sense.pins, reads.wires + sense.wires)
+                }
+            }
+            return groups
+        }
+
+        private fun Group.points() = pins.map { it.point } + wires.flatMap { listOf(it.start, it.end) }
+
+        /** The group with the most pins of parts, then the one with the part that was drawn first. */
+        private val bySize = compareBy<Group>(
+            { g -> g.pins.count { it.domain != NetDomain.CONTROL } },
+            { g -> -(g.pins.minOfOrNull { p -> circuit.components.indexOfFirst { it.id == p.compId } } ?: Int.MAX_VALUE) },
+        )
+
+        private fun joined(ownPins: List<TouchSchematicEngine.Connection>, ownWires: List<CustomWire>): List<Group> {
             val points = ownPins.map { listOf(it.point) } + ownWires.map { listOf(it.start, it.end) }
             val parent = IntArray(points.size) { it }
             fun find(i: Int): Int = if (parent[i] == i) i else find(parent[i]).also { parent[i] = it }

@@ -125,13 +125,6 @@ internal class WireRouter(
         else -> 0f
     }
 
-    /** `true` if the segments cut each other away from the ends of both. */
-    private fun crosses(p: GridPoint, q: GridPoint, s: GridPoint, e: GridPoint): Boolean {
-        fun side(o: GridPoint, d: GridPoint, t: GridPoint) = (d.x - o.x) * (t.y - o.y) - (d.y - o.y) * (t.x - o.x)
-        if (listOf(s, e).any { onSegment(it, p, q) } || listOf(p, q).any { onSegment(it, s, e) }) return false
-        return side(p, q, s) * side(p, q, e) < 0f && side(s, e, p) * side(s, e, q) < 0f
-    }
-
     companion object {
         private const val TOL = 2.5f
         private const val MAX_STOPS = 24f
@@ -154,6 +147,13 @@ internal class WireRouter(
         fun bendOf(path: List<GridPoint>): Float {
             val a = path.first()
             return path.zipWithNext { p, q -> (p.x - a.x) * (q.y - a.y) - (p.y - a.y) * (q.x - a.x) }.sum()
+        }
+
+        /** `true` if the segments cut each other away from the ends of both. */
+        fun crosses(p: GridPoint, q: GridPoint, s: GridPoint, e: GridPoint): Boolean {
+            fun side(o: GridPoint, d: GridPoint, t: GridPoint) = (d.x - o.x) * (t.y - o.y) - (d.y - o.y) * (t.x - o.x)
+            if (listOf(s, e).any { onSegment(it, p, q) } || listOf(p, q).any { onSegment(it, s, e) }) return false
+            return side(p, q, s) * side(p, q, e) < 0f && side(s, e, p) * side(s, e, q) < 0f
         }
 
         /** `true` if [p] lies on the segment, ends included. */
