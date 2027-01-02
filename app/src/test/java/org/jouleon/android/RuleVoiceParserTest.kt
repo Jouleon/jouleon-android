@@ -147,6 +147,15 @@ class RuleVoiceParserTest {
         assertEquals("Q1", dhAdd.targetDevice)
         assertEquals("HS", dhAdd.nodeA)
 
+        val ofResistor = RuleVoiceParser.parse("Verluste von R1 an CASE", empty) as VoiceCommand.AddComponent
+        assertEquals("device_heat", ofResistor.kind)
+        assertEquals("R1", ofResistor.targetDevice)
+        assertEquals("CASE", ofResistor.nodeA)
+        // Without a target node the loss of a resistor is shown, unless the words ask for a new symbol.
+        assertEquals(VoiceCommand.ShowLosses, RuleVoiceParser.parse("Zeige Verluste von R1", empty))
+        val added = RuleVoiceParser.parse("Füge Verluste von R1 hinzu", empty) as VoiceCommand.AddComponent
+        assertEquals("HS", added.nodeA)
+
         val tf = RuleVoiceParser.parse("Feste Temperatur 60 Grad an CP", empty)
         assertTrue(tf is VoiceCommand.AddComponent)
         val tfAdd = tf as VoiceCommand.AddComponent

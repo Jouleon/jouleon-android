@@ -402,7 +402,7 @@ private fun SemiconductorLossBoard(
                                 else -> CyberPalette.MatrixEmerald
                             }
                             Text(
-                                text = "T_j ${SiFormat.formatTempC(tj)}",
+                                text = "${if (dev.isResistor) "T" else "T_j"} ${SiFormat.formatTempC(tj)}",
                                 color = tempColor,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontSize = 10.sp,

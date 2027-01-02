@@ -1,8 +1,12 @@
 package org.jouleon.android
 
 import org.jouleon.android.bridge.AnalysisKind
+import org.jouleon.android.bridge.CircuitSpec
+import org.jouleon.android.bridge.ComponentKind
+import org.jouleon.android.bridge.ComponentSpec
 import org.jouleon.android.bridge.JouleonNative
 import org.jouleon.android.bridge.SimulationRequest
+import org.jouleon.android.bridge.SourceWaveform
 import org.jouleon.android.bridge.TemplateRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -131,6 +135,37 @@ class JouleonJniIntegrationTest {
         assertTrue("Heating has its own, longer time", heating.tStop > 1.0 && heating.nodeVoltages.isEmpty())
         val hs = heating.thermalTraces.first { it.label == "T(HS)" }
         assertEquals("Heating starts at ambient", 40.0, hs.values.first(), 1e-6)
+    }
+
+    /** 10 V at 10 Ω are 10 W, over 5 K/W to 25 °C: 75 °C (jouleon/jouleon#474). */
+    @Test
+    fun resistorHeatsTheThermalNetworkOverJni() {
+        fun circuit(device: String) = CircuitSpec(
+            name = "Resistor as heat source",
+            components = listOf(
+                ComponentSpec("V1", ComponentKind.VoltageSource(SourceWaveform.Dc(10.0)), "IN", "GND"),
+                ComponentSpec("R1", ComponentKind.Resistor(10.0), "IN", "GND"),
+                ComponentSpec("DH1", ComponentKind.DeviceHeat(device), "BODY", "TAMB"),
+                ComponentSpec("RTH1", ComponentKind.ThermalResistor(5.0), "BODY", "TAMB"),
+                ComponentSpec("CTH1", ComponentKind.ThermalCapacitor(2.0), "BODY", "TAMB"),
+                ComponentSpec("TA1", ComponentKind.ThermalAmbient(25.0), "TAMB", "TAMB"),
+            ),
+        )
+        assertEquals("R1", circuit("R1").firstHeatingDevice())
+        val sim = JouleonNative.simulate(SimulationRequest(circuit("R1"), AnalysisKind.Transient(tStop = 1e-3)))
+        assertTrue("simulation failed: ${sim.error}", sim.ok)
+        val tr = requireNotNull(sim.transient)
+        val losses = requireNotNull(tr.semiconductorLosses)
+        val r1 = losses.devices.single()
+        assertTrue(r1.isResistor)
+        assertEquals(10.0, r1.totalW, 1e-6)
+        assertEquals(75.0, r1.tJC, 1e-4)
+        assertEquals("no semiconductor loss", 0.0, losses.totalW, 0.0)
+        assertEquals(listOf("T(BODY)"), tr.thermalTraces.map { it.label })
+        assertEquals(listOf("T(BODY)"), requireNotNull(tr.heating).traces.map { it.label })
+
+        val wrong = JouleonNative.simulate(SimulationRequest(circuit("R7"), AnalysisKind.Transient(tStop = 1e-3)))
+        assertTrue("${wrong.error}", !wrong.ok && wrong.error.orEmpty().contains("no semiconductor or resistor R7"))
     }
 
     @Test

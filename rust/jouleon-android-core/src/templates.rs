@@ -656,7 +656,7 @@ fn build_inverting_opamp(gain_opt: Option<f64>) -> TemplateResponse {
     }
 }
 
-/// Standalone RC thermal network without electrical devices (`jouleon-core` v5.1.0 `heating_curve`).
+/// Standalone RC thermal network without electrical devices (`jouleon-core` `heating_curve`).
 /// Default: 10 W heat source into a 5 K/W, 4 J/K heatsink at 25 °C ambient
 /// (steady state 75 °C, time constant τ = 20 s, suggested stop time 5τ = 100 s).
 fn build_thermal_rc(p_w_opt: Option<f64>, r_th_opt: Option<f64>) -> TemplateResponse {

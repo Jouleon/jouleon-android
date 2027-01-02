@@ -160,6 +160,7 @@ Actions:
 - {"action":"load_template","template":"rc_lowpass|rc_highpass|rlc_step|rlc_bandpass|buck_converter|buck_thermal|buck_regulated|thermal_rc|half_wave_rectifier|voltage_divider|inverting_opamp","param_a":number,"param_b":number}
   (Note: thermal_rc = standalone pure thermal network without electrical parts; buck_thermal = electrical buck converter with heatsink)
 - {"action":"add_component","kind":"resistor|capacitor|inductor|voltage_source|current_source|diode|switch|mosfet|thermal_resistor|thermal_capacitor|thermal_ambient|device_heat|fixed_temperature|heat_source|pi_controller","id":"R2","value":1000,"node_a":"OUT","node_b":"GND","target":"Q1"}
+  (Note: target of device_heat = the semiconductor or resistor whose losses heat node_a)
 - {"action":"set_value","id":"R1","value":10000}
 - {"action":"remove_component","id":"R2"}
 - {"action":"run_simulation","mode":"transient|ac|dc","t_stop":0.01}

@@ -71,7 +71,7 @@ private val COMPONENT_CATALOG_DE = listOf(
     ComponentCatalogEntry("RTH", "Wärmewiderstand / Kühlkörper", "K/W", CatalogDomain.THERMAL, "Füge Kühlkörper 10 K/W zwischen Q1 und TAMB ein"),
     ComponentCatalogEntry("CTH", "Wärmekapazität (2-Pin)", "J/K", CatalogDomain.THERMAL, "Füge thermische Kapazität 2,5 J/K zwischen HS und TAMB ein"),
     ComponentCatalogEntry("TA", "Umgebungstemperatur", "°C (Grad)", CatalogDomain.THERMAL, "Umgebungstemperatur 40 Grad"),
-    ComponentCatalogEntry("DH", "Verluste des Halbleiters", "P(Q1 / D1) → Knoten", CatalogDomain.THERMAL, "Verluste von Q1 an HS"),
+    ComponentCatalogEntry("DH", "Verluste des Bauteils", "P(Q1 / D1 / R1) → Knoten", CatalogDomain.THERMAL, "Verluste von Q1 an HS"),
     ComponentCatalogEntry("TF", "Feste Temperatur / Kühlplatte", "°C (T_fix)", CatalogDomain.THERMAL, "Feste Temperatur 60 Grad an CP"),
     ComponentCatalogEntry("QH", "Wärmequelle (2-Pin)", "W (Watt)", CatalogDomain.THERMAL, "Wärmequelle 5 Watt an HS"),
 )
@@ -90,7 +90,7 @@ private val COMPONENT_CATALOG_EN = listOf(
     ComponentCatalogEntry("RTH", "Thermal Resistor / Heatsink", "K/W", CatalogDomain.THERMAL, "Add thermal resistor 10 K/W between Q1 and TAMB"),
     ComponentCatalogEntry("CTH", "Heat Capacity (2-Pin)", "J/K", CatalogDomain.THERMAL, "Add thermal capacitor 2.5 J/K between HS and TAMB"),
     ComponentCatalogEntry("TA", "Ambient Temperature", "°C", CatalogDomain.THERMAL, "Ambient temperature 40 C"),
-    ComponentCatalogEntry("DH", "Semiconductor Losses", "P(Q1 / D1) → Node", CatalogDomain.THERMAL, "Device heat Q1 at HS"),
+    ComponentCatalogEntry("DH", "Part Losses", "P(Q1 / D1 / R1) → Node", CatalogDomain.THERMAL, "Device heat Q1 at HS"),
     ComponentCatalogEntry("TF", "Fixed Temperature / Cold Plate", "°C (T_fix)", CatalogDomain.THERMAL, "Fixed temperature 60 C at CP"),
     ComponentCatalogEntry("QH", "Heat Source (2-Pin)", "W (Watt)", CatalogDomain.THERMAL, "Heat source 5 W at HS"),
 )

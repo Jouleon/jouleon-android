@@ -80,7 +80,7 @@ pub fn build_template_json(request_json: &str) -> String {
 /// Returns the version string of the native bridge and pinned `jouleon-core`.
 pub fn bridge_version() -> String {
     format!(
-        "jouleon-android-core {} (jouleon-core 5.1.0)",
+        "jouleon-android-core {} (jouleon-core 6.0.0)",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -559,6 +559,159 @@ mod tests {
         }
     }
 
+    /// 10 Ω from `waveform` whose losses heat R1 with 5 K/W to an ambient of 25 °C (jouleon/jouleon#474).
+    fn heating_resistor(waveform: model::SourceWaveform, device: &str) -> model::CircuitSpec {
+        let part = |id: &str, a: &str, b: &str, kind| model::ComponentSpec {
+            id: id.into(),
+            kind,
+            node_a: a.into(),
+            node_b: b.into(),
+            node_c: None,
+            node_d: None,
+        };
+        use model::ComponentKind as K;
+        model::CircuitSpec {
+            name: "Resistor as heat source".into(),
+            components: vec![
+                part("V1", "IN", "GND", K::VoltageSource { waveform }),
+                part("R1", "IN", "GND", K::Resistor { r: 10.0 }),
+                part(
+                    "DH1",
+                    "BODY",
+                    "TAMB",
+                    K::DeviceHeat {
+                        device: device.into(),
+                    },
+                ),
+                thermal_resistor("RTH1", "BODY", "TAMB", 5.0),
+                part("TA1", "TAMB", "TAMB", K::ThermalAmbient { t_amb_c: 25.0 }),
+            ],
+        }
+    }
+
+    /// Closed forms: P = U²/R·D for a pulse, U²/(2R) for a sine, T = 25 °C + 5 K/W·P. The run does not hold whole
+    /// periods in its second half, so the mean must be taken over whole periods.
+    #[test]
+    fn a_resistor_heats_the_thermal_network() {
+        use model::SourceWaveform as W;
+        let pulse = W::Pulse {
+            v_low: 0.0,
+            v_high: 10.0,
+            delay: 0.0,
+            width: 0.4e-3,
+            period: 1e-3,
+        };
+        let sine = W::Sine {
+            offset: 0.0,
+            amplitude: 10.0,
+            f: 50.0,
+            phase: 0.0,
+        };
+        // The steps of the solver do not end on the jumps of a source, and a current linear between two points then
+        // replaces each jump: up to one step of 1/57 period per jump, here 0.5 % of the power.
+        for (name, waveform, t_stop, p, tol) in [
+            ("DC", W::Dc { value: 10.0 }, 1e-3, 10.0, 1e-9),
+            ("pulse", pulse, 7e-3, 4.0, 1e-2),
+            ("sine", sine, 50e-3, 5.0, 1e-3),
+        ] {
+            let tr = run(heating_resistor(waveform, "r1"), t_stop);
+            let losses = tr.semiconductor_losses.expect(name);
+            assert!(losses.coupled, "{name}");
+            let r1 = &losses.devices[0];
+            assert_eq!((r1.id.as_str(), r1.kind.as_str()), ("R1", "Resistor"));
+            assert!((r1.total_w / p - 1.0).abs() < tol, "{name}: {}", r1.total_w);
+            let t = 25.0 + 5.0 * r1.total_w;
+            assert!((r1.t_j_c - t).abs() < 1e-3, "{name}: {} °C", r1.t_j_c);
+            // A resistor is no semiconductor and has no junction.
+            assert_eq!((losses.total_w, losses.t_j_c), (0.0, 25.0), "{name}");
+            assert!(tr.thermal_error.is_none(), "{:?}", tr.thermal_error);
+            assert_eq!(trace(&tr.thermal_traces, "T(BODY)").unit, "°C");
+        }
+    }
+
+    /// A source whose period does not fit into the second half of the run: the mean of that half, here
+    /// 10 W·(1/2 + 1/(4·ω·12.5 ms)) = 5.637 W for a sine of 50 Hz from 12.5 to 25 ms.
+    #[test]
+    fn a_run_shorter_than_two_source_periods() {
+        let sine = model::SourceWaveform::Sine {
+            offset: 0.0,
+            amplitude: 10.0,
+            f: 50.0,
+            phase: 0.0,
+        };
+        let tr = run(heating_resistor(sine, "R1"), 25e-3);
+        let p = tr.semiconductor_losses.unwrap().devices[0].total_w;
+        let omega = 2.0 * std::f64::consts::PI * 50.0;
+        let want = 10.0 * (0.5 + 1.0 / (4.0 * omega * 12.5e-3));
+        assert!((p / want - 1.0).abs() < 5e-3, "{p} instead of {want} W");
+    }
+
+    /// Heating with C = 2 J/K: T(t) = 25 + 50·(1 − exp(−t/10 s)), 56.61 °C after one time constant.
+    #[test]
+    fn a_resistor_heats_up_over_time() {
+        let mut c = heating_resistor(model::SourceWaveform::Dc { value: 10.0 }, "R1");
+        let mut cap = thermal_resistor("CTH1", "BODY", "TAMB", 1.0);
+        cap.kind = model::ComponentKind::ThermalCapacitor { c_th: 2.0 };
+        c.components.push(cap);
+        let heating = run(c, 1e-3).heating.expect("a heat capacity");
+        assert!((heating.t_stop - 50.0).abs() < 1e-9);
+        let body = trace(&heating.traces, "T(BODY)");
+        for (&t, &v) in body.times.iter().zip(&body.values) {
+            let expected = 25.0 + 50.0 * (1.0 - (-t / 10.0_f64).exp());
+            assert!((v - expected).abs() < 1e-6, "{t} s: {v}, {expected}");
+        }
+    }
+
+    /// Without a symbol for its heat a resistor is no heat source, and next to a semiconductor on one heat sink it
+    /// adds its power there without counting as semiconductor loss.
+    #[test]
+    fn a_resistor_shares_the_heat_sink() {
+        let without = run(buck_without_chip_capacity(24.0, 12.0), 2e-3);
+        let without = without.semiconductor_losses.unwrap();
+        assert!(without.devices.iter().all(|d| d.kind != "Resistor"));
+
+        let mut c = buck_without_chip_capacity(24.0, 12.0);
+        let load = (c.components.iter())
+            .find(|c| matches!(c.kind, model::ComponentKind::Resistor { .. }))
+            .expect("load")
+            .id
+            .clone();
+        let mut heat = thermal_resistor("DH9", "HS", "TAMB", 1.0);
+        heat.kind = model::ComponentKind::DeviceHeat {
+            device: load.clone(),
+        };
+        c.components.push(heat);
+        let with = run(c, 2e-3).semiconductor_losses.unwrap();
+        let p = |id: &str| with.devices.iter().find(|d| d.id == id).unwrap().total_w;
+        let hs = with.thermal_nodes.iter().find(|n| n.name == "HS").unwrap();
+        let expected = 40.0 + 6.0 * (p("Q1") + p("D1") + p(&load));
+        assert!(p(&load) > 1.0, "{} W", p(&load));
+        assert!(
+            (hs.value - expected).abs() < 0.05,
+            "{} {expected}",
+            hs.value
+        );
+        assert!((with.total_w - p("Q1") - p("D1")).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_heat_symbol_needs_a_part_with_losses() {
+        for (device, text) in [
+            ("R7", "no semiconductor or resistor R7"),
+            ("V1", "no semiconductor or resistor V1"),
+            (" ", "must name a semiconductor or a resistor"),
+        ] {
+            let c = heating_resistor(model::SourceWaveform::Dc { value: 10.0 }, device);
+            let report = sim::validate_circuit(&c);
+            assert!(!report.valid);
+            assert!(
+                report.errors.iter().any(|e| e.contains(text)),
+                "{:?}",
+                report.errors
+            );
+        }
+    }
+
     /// With a second path of 1 K/W from Q1 to ambient the sink sees 6 ∥ (12 + 1) K/W, so the heating lasts
     /// 5·2.5·(6·13/19) s. Q1 comes before the sink and has no heat capacity.
     #[test]
@@ -806,7 +959,7 @@ mod tests {
         assert!(!report.has_ground);
     }
 
-    /// Standalone pure-thermal RC network (no electrical circuit) via `jouleon-core` v5.1.0 `heating_curve`
+    /// Standalone pure-thermal RC network (no electrical circuit) via `jouleon-core` `heating_curve`
     /// matches closed-form `T(t) = T_amb + P * R * (1 - exp(-t / (R * C)))`.
     #[test]
     fn pure_thermal_rc_heating_curve_matches_analytical() {

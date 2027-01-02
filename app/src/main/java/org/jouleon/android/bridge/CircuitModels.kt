@@ -11,7 +11,14 @@ import kotlinx.serialization.Serializable
 data class CircuitSpec(
     val name: String,
     val components: List<ComponentSpec>,
-)
+) {
+    /** Id of the part whose losses a new [ComponentKind.DeviceHeat] takes: a semiconductor, else a resistor. */
+    fun firstHeatingDevice(): String? = (
+        components.firstOrNull {
+            it.kind is ComponentKind.Mosfet || it.kind is ComponentKind.Diode || it.kind is ComponentKind.Switch
+        } ?: components.firstOrNull { it.kind is ComponentKind.Resistor }
+        )?.id
+}
 
 @Serializable
 data class ComponentSpec(
@@ -107,6 +114,7 @@ sealed class ComponentKind {
 
     @Serializable
     @SerialName("device_heat")
+    /** Losses of the semiconductor or resistor [device] as a heat source of the thermal network. */
     data class DeviceHeat(
         val device: String,
     ) : ComponentKind()
@@ -298,7 +306,10 @@ data class DeviceLossEntry(
     @SerialName("switching_w") val switchingW: Double,
     @SerialName("total_w") val totalW: Double,
     @SerialName("t_j_c") val tJC: Double = 25.0,
-)
+) {
+    /** A resistor has no junction: [tJC] is the temperature of its body, and it is no semiconductor loss. */
+    val isResistor: Boolean get() = kind == "Resistor"
+}
 
 @Serializable
 data class SignalSeries(

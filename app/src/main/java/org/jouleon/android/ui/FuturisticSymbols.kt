@@ -672,7 +672,7 @@ object FuturisticSymbols {
     }
 
     /**
-     * Rounded semiconductor heat-injection coupler ("Verluste des Halbleiters"):
+     * Rounded heat-injection coupler for the losses of a semiconductor or resistor ("Verluste des Bauteils"):
      * chip die pad emitting thermal flux arrow into the thermal network.
      */
     private fun DrawScope.drawRoundedDeviceHeat(
