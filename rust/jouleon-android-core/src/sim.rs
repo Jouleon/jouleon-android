@@ -598,7 +598,18 @@ struct ThermalModel {
     /// Mean loss of every device in W in the steady state.
     losses: Vec<f64>,
     /// Longest switching period in s, if anything switches.
-    update_interval: Option<f64>,
+    switching_period: Option<f64>,
+}
+
+/// Time in s between two updates of the on-state values with the junction temperature: the switching
+/// period, or a multiple of it that gives at most 2000 updates in a run of `t_stop` (s), since each of
+/// them costs time. 200 updates when nothing switches.
+fn update_interval(switching_period: Option<f64>, t_stop: f64) -> f64 {
+    let interval = match switching_period {
+        Some(t) => t * (t_stop / (2000.0 * t)).ceil().max(1.0),
+        None => t_stop / 200.0,
+    };
+    interval.min(t_stop)
 }
 
 /// Recorded node temperatures as plot traces `T(<node>)`.
@@ -795,9 +806,10 @@ fn run_transient(
     // state of the losses above, as the heating up takes far longer than the run; all waveforms
     // are then those of this run. Without a result of it the first run stays.
     let mut thermal_traces = Vec::new();
+    let mut thermal_error = None;
     if let Some(m) = &model {
         let run = ThermalRunOptions {
-            update_interval: m.update_interval.unwrap_or(t_stop / 200.0).min(t_stop),
+            update_interval: update_interval(m.switching_period, t_stop),
             start: ThermalStart::Nodes(m.steady.clone()),
             average_from: 0.0,
             record_nodes: (0..m.node_names.len()).collect(),
@@ -807,7 +819,7 @@ fn run_transient(
             (Some(pi), Some(c)) => Some((&pi.control_loop, c as &mut dyn Controller)),
             _ => None,
         };
-        if let Ok(r) = switching_transient_thermal(
+        match switching_transient_thermal(
             circuit,
             &m.devices,
             &m.thermal,
@@ -817,10 +829,13 @@ fn run_transient(
             control,
             &mut |_| Control::Continue,
         ) {
-            thermal_traces = node_series(&r.thermal, &m.node_names, max_points);
-            control_trace = control_trace.map(|_| r.control);
-            res = r.waveforms;
-            solver_name = "jouleon_core::switching_transient_thermal";
+            Ok(r) => {
+                thermal_traces = node_series(&r.thermal, &m.node_names, max_points);
+                control_trace = control_trace.map(|_| r.control);
+                res = r.waveforms;
+                solver_name = "jouleon_core::switching_transient_thermal";
+            }
+            Err(e) => thermal_error = Some(e.to_string()),
         }
     }
     let heating = model.as_ref().and_then(|m| heating_output(m, max_points));
@@ -897,6 +912,7 @@ fn run_transient(
             control_signals,
             control_active,
             thermal_traces,
+            thermal_error,
             heating,
             thermal_nodes,
             t_stop,
@@ -1259,6 +1275,19 @@ fn validate_thermal_components(spec: &CircuitSpec) -> Result<(), String> {
     Ok(())
 }
 
+/// Gives the nodes with a heat capacity the first numbers. `ThermalNetwork::time_constant_sum` of
+/// jouleon-core 5.1.0 takes the wrong resistance when a node without one comes before them; with this
+/// order its result is right. Not needed after that is fixed there.
+fn register_capacities<'a>(
+    caps: impl Iterator<Item = (&'a str, &'a str, f64)>,
+    resolve_end: &mut impl FnMut(&str) -> ThermalEnd,
+) {
+    for (a, b, _) in caps {
+        resolve_end(a);
+        resolve_end(b);
+    }
+}
+
 struct StandaloneThermal {
     net: ThermalNetwork,
     node_names: Vec<String>,
@@ -1313,6 +1342,15 @@ fn build_standalone_thermal(spec: &CircuitSpec) -> Result<StandaloneThermal, Str
         ThermalEnd::Free(idx)
     };
 
+    register_capacities(
+        spec.components.iter().filter_map(|c| match c.kind {
+            ComponentKind::ThermalCapacitor { c_th } => {
+                Some((c.node_a.as_str(), c.node_b.as_str(), c_th))
+            }
+            _ => None,
+        }),
+        &mut resolve_end,
+    );
     let mut edges = Vec::new();
     let mut caps = Vec::new();
     let mut sources = Vec::new();
@@ -1616,6 +1654,7 @@ fn run_pure_thermal(spec: &CircuitSpec, analysis: &AnalysisKind) -> SimulationRe
                     control_signals: Vec::new(),
                     control_active: false,
                     thermal_traces,
+                    thermal_error: None,
                     heating: None,
                     thermal_nodes: final_scalars,
                     t_stop: effective_t_stop,
@@ -1671,6 +1710,7 @@ fn solve_coupled_thermal(
         ThermalEnd::Free(idx)
     };
 
+    register_capacities(thermal_caps.iter().copied(), &mut resolve_end);
     // Mount every semiconductor device onto its DeviceHeat node (or its own name by default).
     let mut device_nodes = Vec::with_capacity(devices.len());
     for dev in devices {
@@ -1865,7 +1905,7 @@ fn solve_coupled_thermal(
                 devices: devices.to_vec(),
                 node_names,
                 steady,
-                update_interval: f_sw_min.map(|f| 1.0 / f),
+                switching_period: f_sw_min.map(|f| 1.0 / f),
             });
             let output = SemiconductorLossOutput {
                 window_s: tr.losses.period,

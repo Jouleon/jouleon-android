@@ -51,6 +51,8 @@ data class CockpitUiState(
     val analysis: AnalysisKind = AnalysisKind.Transient(tStop = 1e-3),
     val simulation: SimulationResponse? = null,
     val enabledTraces: Set<String> = setOf("V(IN)", "V(OUT)"),
+    /** A temperature was already chosen for the plot; it is not chosen again until the circuit has none. */
+    val temperatureOffered: Boolean = false,
     val probedTarget: String? = "OUT",
     val viewportMode: ViewportMode = ViewportMode.SPLIT,
     val isDrawMode: Boolean = false,
@@ -795,8 +797,7 @@ class JouleonViewModel : ViewModel() {
                         tr.controlSignals.firstOrNull()?.let { kept.add(it.label) }
                     }
                     // A circuit that has just got a thermal network shows its hottest node once.
-                    val hadTemperatures = st.simulation?.transient?.thermalTraces?.isNotEmpty() == true
-                    if (tr.nodeVoltages.isNotEmpty() && !hadTemperatures) {
+                    if (tr.nodeVoltages.isNotEmpty() && !st.temperatureOffered) {
                         tr.thermalTraces.maxByOrNull { it.max }?.let { kept.add(it.label) }
                     }
                     kept
@@ -811,6 +812,13 @@ class JouleonViewModel : ViewModel() {
                 isSimulating = false,
                 simulation = response,
                 enabledTraces = autoTraces,
+                temperatureOffered = when (val tr = response.transient) {
+                    null -> st.temperatureOffered
+                    else -> tr.nodeVoltages.isNotEmpty() && (
+                        tr.thermalTraces.isNotEmpty() ||
+                            st.temperatureOffered && tr.semiconductorLosses?.coupled == true
+                        )
+                },
             )
         }
     }

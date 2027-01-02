@@ -255,6 +255,8 @@ data class TransientOutput(
     @SerialName("t_stop") val tStop: Double,
     @SerialName("semiconductor_losses") val semiconductorLosses: SemiconductorLossOutput? = null,
     val heating: HeatingOutput? = null,
+    /** Why a circuit with a thermal network has no [thermalTraces]. */
+    @SerialName("thermal_error") val thermalError: String? = null,
 ) {
     /** The heating from ambient as an output of its own: only temperatures, on their own time scale. */
     fun heatingOnly(): TransientOutput? = heating?.let {

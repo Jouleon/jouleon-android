@@ -96,10 +96,7 @@ fun SignalPlotter(
     // What the time plot shows: the run, or the heating of its thermal network from ambient.
     val transient = heating?.takeIf { heatingView } ?: simulation?.transient
     val thermalOnly = transient != null && transient.nodeVoltages.isEmpty() && transient.thermalTraces.isNotEmpty()
-    val articles = calculationArticles(
-        if (showLossesPanel) simulation else simulation?.copy(transient = transient),
-        showLossesPanel,
-    )
+    val articles = calculationArticles(simulation, showLossesPanel)
 
     Column(
         modifier = modifier
@@ -574,7 +571,8 @@ private fun ColumnScope.TransientOscilloscope(
                 label = s.label,
                 color = color,
                 active = active,
-                onClick = { onToggleTrace(s.label) },
+                // The last signal stays; without it the plot would choose some of its own.
+                onClick = { if (!active || activeSeries.size > 1) onToggleTrace(s.label) },
             )
         }
         if (diagnosticsTag.isNotEmpty()) {
@@ -586,6 +584,18 @@ private fun ColumnScope.TransientOscilloscope(
                 fontSize = 10.sp,
             )
         }
+    }
+
+    output.thermalError?.let { reason ->
+        Text(
+            text = "⚠ ${strings.noTemperaturesPrefix} $reason",
+            color = CyberPalette.NeonMagenta,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 10.sp,
+            maxLines = 3,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 
     Spacer(Modifier.height(6.dp))

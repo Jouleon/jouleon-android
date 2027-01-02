@@ -83,7 +83,9 @@ fun calculationArticles(simulation: SimulationResponse?, showLosses: Boolean): L
         transient != null -> listOfNotNull(
             "digital-control".takeIf { transient.controlActive },
             "transient",
-            "temperature-course".takeIf { transient.thermalTraces.isNotEmpty() },
+            // Explains the run with temperatures and the heating from ambient.
+            "android-losses".takeIf { losses?.coupled == true },
+            "temperature-course".takeIf { transient.thermalTraces.isNotEmpty() || transient.heating != null },
             "kernel-circuit",
         )
         simulation.ac != null -> listOf("ac-analysis", "solver-equations")

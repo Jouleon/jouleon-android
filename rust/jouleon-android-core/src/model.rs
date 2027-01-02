@@ -415,6 +415,11 @@ pub struct TransientOutput {
     /// network alone: from ambient on (`heating_curve`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thermal_traces: Vec<SignalSeries>,
+    /// Why a circuit with a thermal network has no `thermal_traces`, e.g. a junction without heat
+    /// capacity that the start-up current heats beyond its model. The waveforms are then those without
+    /// feedback of the temperature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_error: Option<String>,
     /// Heating of the thermal network of a circuit from ambient, on a time scale of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heating: Option<HeatingOutput>,
