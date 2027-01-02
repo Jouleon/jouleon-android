@@ -763,8 +763,8 @@ private fun ColumnScope.AcBodePlotter(
             val logMax = log10(freqs.last().coerceAtLeast(freqs.first() * 1.1))
             val logSpan = (logMax - logMin).coerceAtLeast(1e-6)
 
-            val leftPad = 68f
-            val rightPad = 14f
+            val leftPad = 76f
+            val rightPad = 40f
             val topPad = 16f
             val bottomPad = 28f
             val plotW = (size.width - leftPad - rightPad).coerceAtLeast(10f)
@@ -784,7 +784,7 @@ private fun ColumnScope.AcBodePlotter(
             axisPaint.textAlign = Paint.Align.RIGHT
             drawContext.canvas.nativeCanvas.drawText("${dbMax.toInt()}dB", leftPad - 6f, topPad + 12f, axisPaint)
             drawContext.canvas.nativeCanvas.drawText("${dbMin.toInt()}dB", leftPad - 6f, topPad + magH, axisPaint)
-            drawContext.canvas.nativeCanvas.drawText("+90°", leftPad - 6f, phaseTop + 12f, axisPaint)
+            drawContext.canvas.nativeCanvas.drawText("+180°", leftPad - 6f, phaseTop + 12f, axisPaint)
             drawContext.canvas.nativeCanvas.drawText("-180°", leftPad - 6f, phaseTop + phaseH, axisPaint)
 
             // Frequency tick labels
