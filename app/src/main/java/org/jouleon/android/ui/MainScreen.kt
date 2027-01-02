@@ -17,13 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,8 +34,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jouleon.android.bridge.ComponentSpec
+import org.jouleon.android.encyclopedia.calculationArticles
 import org.jouleon.android.layout.DrawTool
 import org.jouleon.android.layout.GridPoint
+import org.jouleon.android.layout.WireEdit
 import org.jouleon.android.ui.theme.CyberPalette
 import org.jouleon.android.voice.SpeechUiState
 
@@ -47,8 +45,9 @@ import org.jouleon.android.voice.SpeechUiState
  * Slim Jouleon Simple Schematic Android cockpit screen:
  * - Official Jouleon-S logo + Jouleon slate-navy / amber-gold / ivory palette
  * - Portrait SPLIT: Schematic (top) + Signal Plotter / Losses (bottom)
- * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT) with compact command bar
- * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`, `WERT`) + Floating Text Popover + Voice + Gemini Nano
+ * - Landscape SPLIT: Schematic (LEFT) + Signal Plotter / Losses (RIGHT)
+ * - Interactive Finger-Touch Schematic Drawing (`ZEICHNEN`, `NEU`)
+ * - Movable [InputBubble] over everything: voice, text, photo, undo, encyclopedia and help
  */
 @Composable
 fun MainScreen(
@@ -68,9 +67,10 @@ fun MainScreen(
     onToggleDrawMode: () -> Unit,
     onNewEmptySchematic: () -> Unit,
     onSelectDrawTool: (DrawTool) -> Unit,
-    onDrawGestureFinished: (GridPoint, GridPoint) -> Unit,
+    onDrawGestureFinished: (GridPoint, GridPoint, Float) -> Unit,
     onDrawTap: (GridPoint, String?) -> Unit,
     onMoveComponent: (String, GridPoint) -> Unit,
+    onWireEdit: (WireEdit) -> Unit,
     onSaveEditedComponent: (ComponentSpec) -> Unit,
     onRotateEditingComponent: () -> Unit,
     onDeleteEditingComponent: () -> Unit,
@@ -99,7 +99,7 @@ fun MainScreen(
         val isLandscape = maxWidth > maxHeight
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact single-line top bar: logo + title take remaining space so SPLIT|SCHEMA|PLOT|DE/EN|? never clip
+            // Compact single-line top bar: logo + title take remaining space so SPLIT|SCHEMA|PLOT|DE/EN never clip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -149,22 +149,6 @@ fun MainScreen(
                             .clickable { onSelectLanguage(uiState.language.toggled()) }
                             .padding(horizontal = 5.dp, vertical = 4.dp),
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(CyberPalette.PanelElevated)
-                            .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.75f), CircleShape)
-                            .clickable(onClick = onOpenHelp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                            contentDescription = s.helpCd,
-                            tint = CyberPalette.NeonCyan,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
                 }
             }
 
@@ -196,10 +180,12 @@ fun MainScreen(
                         onProbeSelected = onProbeSelected,
                         onToggleDrawMode = onToggleDrawMode,
                         onNewEmptySchematic = onNewEmptySchematic,
+                        onUndo = onUndoClick,
                         onSelectDrawTool = onSelectDrawTool,
                         onDrawGestureFinished = onDrawGestureFinished,
                         onDrawTap = onDrawTap,
                         onMoveComponent = onMoveComponent,
+                        onWireEdit = onWireEdit,
                         modifier = Modifier
                             .fillMaxHeight()
                             .weight(0.5f),
@@ -243,10 +229,12 @@ fun MainScreen(
                             onProbeSelected = onProbeSelected,
                             onToggleDrawMode = onToggleDrawMode,
                             onNewEmptySchematic = onNewEmptySchematic,
+                            onUndo = onUndoClick,
                             onSelectDrawTool = onSelectDrawTool,
                             onDrawGestureFinished = onDrawGestureFinished,
                             onDrawTap = onDrawTap,
                             onMoveComponent = onMoveComponent,
+                            onWireEdit = onWireEdit,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.46f else 1f),
@@ -281,24 +269,26 @@ fun MainScreen(
                     }
                 }
             }
-
-            // Slim bottom HUD (keyboard button opens floating popover without shrinking viewports)
-            VoiceHudOverlay(
-                isListening = speechState.isListening,
-                isProcessing = uiState.isProcessingVoice,
-                rmsDb = speechState.rmsDb,
-                transcript = speechState.partialTranscript,
-                feedbackMessage = speechState.errorMessage ?: uiState.feedbackMessage,
-                nanoStatus = uiState.nanoStatus,
-                lastTranscript = uiState.lastTranscript,
-                compact = isLandscape,
-                onOpenCommandPopover = onOpenCommandPopover,
-                onVoiceOrbClick = onVoiceOrbClick,
-                onPhotoImportClick = onPhotoImportClick,
-                onUndoClick = onUndoClick,
-                onQuickVoicePhrase = onQuickVoicePhrase,
-            )
         }
+
+        InputBubble(
+            isListening = speechState.isListening,
+            isProcessing = uiState.isProcessingVoice,
+            rmsDb = speechState.rmsDb,
+            transcript = speechState.partialTranscript,
+            message = uiState.feedbackMessage,
+            messageCount = uiState.feedbackCount,
+            nanoStatus = uiState.nanoStatus,
+            lastTranscript = uiState.lastTranscript,
+            onOpenCommandPopover = onOpenCommandPopover,
+            onVoiceClick = onVoiceOrbClick,
+            onPhotoImportClick = onPhotoImportClick,
+            onUndoClick = onUndoClick,
+            // Without a result this is the list of all articles.
+            onExplain = { explained = calculationArticles(uiState.simulation, uiState.showLossesPanel) },
+            onOpenHelp = onOpenHelp,
+            onQuickPhrase = onQuickVoicePhrase,
+        )
     }
 
     if (uiState.showCommandPopover) {

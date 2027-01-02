@@ -13,8 +13,6 @@ import kotlin.math.round
  * Interactive finger-drawing tools available inside the Schematic Editor.
  */
 enum class DrawTool(
-    val shortLabel: String,
-    val shortLabelEn: String,
     val hintDe: String,
     val hintEn: String,
     val kindKey: String? = null,
@@ -22,28 +20,26 @@ enum class DrawTool(
     val isControl: Boolean = false,
 ) {
     SELECT(
-        "WERT",
-        "MOVE",
-        "Bauteil ziehen = verschieben · tippen = Wert · 2 Finger = Zoom",
-        "Drag part = move · tap = edit · 2 fingers = zoom/pan",
+        "Bearbeiten: ziehen = verschieben · tippen = Wert, bei Leitungen Ecke umklappen",
+        "Edit: drag = move · tap = value, on a wire flip its corner",
     ),
-    WIRE("DRAHT", "WIRE", "Von Pin zu Pin ziehen (2 Finger = Zoom/Pan)", "Drag pin to pin to wire (2 fingers = zoom/pan)"),
-    GND("GND", "GND", "Pin antippen für Masse (GND) · 2 Finger = Zoom", "Tap a pin to attach GND · 2 fingers = zoom"),
-    RESISTOR("R", "R", "Ziehen oder tippen: Widerstand (1 kΩ) platzieren", "Drag or tap: place Resistor (1 kΩ)", "resistor"),
-    CAPACITOR("C", "C", "Ziehen oder tippen: Kondensator (10 µF) platzieren", "Drag or tap: place Capacitor (10 µF)", "capacitor"),
-    INDUCTOR("L", "L", "Ziehen oder tippen: Spule (100 µH) platzieren", "Drag or tap: place Inductor (100 µH)", "inductor"),
-    VOLTAGE_SOURCE("V", "V", "Ziehen oder tippen: Spannungsquelle (12 V) platzieren", "Drag or tap: place Voltage Source (12 V)", "voltage_source"),
-    CURRENT_SOURCE("I", "I", "Ziehen oder tippen: Stromquelle (100 mA) platzieren", "Drag or tap: place Current Source (100 mA)", "current_source"),
-    DIODE("D", "D", "Ziehen oder tippen: Diode (Vf 0.7 V) platzieren", "Drag or tap: place Diode (Vf 0.7 V)", "diode"),
-    MOSFET("Q", "Q", "Ziehen oder tippen: MOSFET (50 kHz) platzieren", "Drag or tap: place MOSFET (50 kHz)", "mosfet"),
-    PI_CONTROLLER("CTRL", "CTRL", "Ziehen oder tippen: PI-Regler (12 V) platzieren", "Drag or tap: place PI Controller (12 V)", "pi_controller", isControl = true),
-    THERMAL_RESISTOR("RTH", "RTH", "Ziehen oder tippen: Kühlkörper / R_th (10 K/W)", "Drag or tap: place Thermal Resistor (10 K/W)", "thermal_resistor", isThermal = true),
-    THERMAL_CAPACITOR("CTH", "CTH", "Ziehen oder tippen: Wärmekapazität (2 J/K)", "Drag or tap: place Heat Capacity (2 J/K)", "thermal_capacitor", isThermal = true),
-    THERMAL_AMBIENT("TA", "TA", "Ziehen oder tippen: Umgebungstemperatur (25 °C)", "Drag or tap: place Ambient Temp (25 °C)", "thermal_ambient", isThermal = true),
-    DEVICE_HEAT("DH", "DH", "Ziehen oder tippen: Halbleiterverluste P(Q1)", "Drag or tap: place Device Heat P(Q1)", "device_heat", isThermal = true),
-    FIXED_TEMP("TF", "TF", "Ziehen oder tippen: Feste Temperatur (60 °C)", "Drag or tap: place Fixed Temp (60 °C)", "fixed_temperature", isThermal = true),
-    HEAT_SOURCE("QH", "QH", "Ziehen oder tippen: Wärmequelle (5 W)", "Drag or tap: place Heat Source (5 W)", "heat_source", isThermal = true),
-    DELETE("LÖSCH", "DEL", "Bauteil antippen zum Löschen · 2 Finger = Zoom", "Tap a component to delete · 2 fingers = zoom"),
+    WIRE("Leitung: von Pin zu Pin ziehen, die Ecke folgt dem Finger", "Wire: drag from pin to pin, the corner follows the finger"),
+    GND("Masse (GND): Pin antippen · 2 Finger = Zoom", "Ground (GND): tap a pin · 2 fingers = zoom"),
+    RESISTOR("Widerstand (1 kΩ): ziehen oder tippen", "Resistor (1 kΩ): drag or tap", "resistor"),
+    CAPACITOR("Kondensator (10 µF): ziehen oder tippen", "Capacitor (10 µF): drag or tap", "capacitor"),
+    INDUCTOR("Spule (100 µH): ziehen oder tippen", "Inductor (100 µH): drag or tap", "inductor"),
+    VOLTAGE_SOURCE("Spannungsquelle (12 V): ziehen oder tippen", "Voltage source (12 V): drag or tap", "voltage_source"),
+    CURRENT_SOURCE("Stromquelle (100 mA): ziehen oder tippen", "Current source (100 mA): drag or tap", "current_source"),
+    DIODE("Diode (Durchlassspannung 0,7 V): ziehen oder tippen", "Diode (forward voltage 0.7 V): drag or tap", "diode"),
+    MOSFET("MOSFET (50 kHz): ziehen oder tippen", "MOSFET (50 kHz): drag or tap", "mosfet"),
+    PI_CONTROLLER("PI-Regler (12 V): ziehen oder tippen", "PI controller (12 V): drag or tap", "pi_controller", isControl = true),
+    THERMAL_RESISTOR("Wärmewiderstand, Kühlkörper (10 K/W): ziehen oder tippen", "Thermal resistance, heat sink (10 K/W): drag or tap", "thermal_resistor", isThermal = true),
+    THERMAL_CAPACITOR("Wärmekapazität (2 J/K): ziehen oder tippen", "Heat capacity (2 J/K): drag or tap", "thermal_capacitor", isThermal = true),
+    THERMAL_AMBIENT("Umgebungstemperatur (25 °C): ziehen oder tippen", "Ambient temperature (25 °C): drag or tap", "thermal_ambient", isThermal = true),
+    DEVICE_HEAT("Verluste des Halbleiters Q1: ziehen oder tippen", "Losses of semiconductor Q1: drag or tap", "device_heat", isThermal = true),
+    FIXED_TEMP("Feste Temperatur (60 °C): ziehen oder tippen", "Fixed temperature (60 °C): drag or tap", "fixed_temperature", isThermal = true),
+    HEAT_SOURCE("Wärmequelle (5 W): ziehen oder tippen", "Heat source (5 W): drag or tap", "heat_source", isThermal = true),
+    DELETE("Löschen: Bauteil, Leitung oder Masse antippen", "Delete: tap a part, a wire or a ground"),
     ;
 
     val isComponent: Boolean get() = kindKey != null
@@ -52,7 +48,7 @@ enum class DrawTool(
     val prefersVertical: Boolean
         get() = this in listOf(VOLTAGE_SOURCE, CURRENT_SOURCE, CAPACITOR, THERMAL_CAPACITOR, HEAT_SOURCE)
 
-    fun label(isEnglish: Boolean): String = if (isEnglish) shortLabelEn else shortLabel
+    /** What the tool does, with the full name of the part. */
     fun hint(isEnglish: Boolean): String = if (isEnglish) hintEn else hintDe
 }
 
@@ -216,7 +212,7 @@ object TouchSchematicEngine {
         }.minByOrNull { it.second }?.first
     }
 
-    private fun pinConnections(scene: SchematicScene): List<Connection> = scene.components.flatMap { c ->
+    internal fun pinConnections(scene: SchematicScene): List<Connection> = scene.components.flatMap { c ->
         val domain = NetDomain.of(c.spec.kind)
         listOf(
             Connection(c.pinA, normalizeNet(c.spec.nodeA), domain, true, c.spec.id),
@@ -461,7 +457,8 @@ object TouchSchematicEngine {
 
     /**
      * Draws a wire from [rawStart] to [rawEnd] around foreign pins and parts, and electrically merges
-     * the two endpoint nets so `jouleon-core` simulates the new connection immediately.
+     * the two endpoint nets so `jouleon-core` simulates the new connection immediately. The corner goes
+     * to the side of [bend], the side on which the finger left the straight line (see [WireRouter.route]).
      */
     fun connectWire(
         circuit: CircuitSpec,
@@ -470,6 +467,7 @@ object TouchSchematicEngine {
         wires: List<CustomWire>,
         rawStart: GridPoint,
         rawEnd: GridPoint,
+        bend: Float = 0f,
     ): TouchEditResult {
         fun refused(message: String) = TouchEditResult(circuit, placements, wires, message, refused = true)
         val ends = wireEnds(scene, rawStart, rawEnd)
@@ -521,7 +519,7 @@ object TouchSchematicEngine {
             wires = (if (control != null) nextWires else scene.wires.map { CustomWire(it.net, it.start, it.end) })
                 .map { w -> w to netKey(w.net).let { if (it == otherKey) key else it } },
         )
-        val path = router.route("$prefix$net", key, ends.a, ends.b)
+        val path = router.route("$prefix$net", key, ends.a, ends.b, bend)
         return TouchEditResult(nextCircuit, placements, deduplicateWires(nextWires + path), message)
     }
 
@@ -848,9 +846,11 @@ object TouchSchematicEngine {
     }
 
     /** Wires of the scene, cut where a pin or a wire end of the same net lies on them. */
-    private fun splitAtContacts(scene: SchematicScene): List<CustomWire> {
-        val wires = scene.wires.map { CustomWire(it.net, it.start, it.end) }
-        val contacts = pinConnections(scene).map { it.point to netKey(it.domain.prefix + it.net) } +
+    private fun splitAtContacts(scene: SchematicScene): List<CustomWire> =
+        splitAtContacts(pinConnections(scene), scene.wires.map { CustomWire(it.net, it.start, it.end) })
+
+    internal fun splitAtContacts(pins: List<Connection>, wires: List<CustomWire>): List<CustomWire> {
+        val contacts = pins.map { it.point to netKey(it.domain.prefix + it.net) } +
             wires.flatMap { w -> listOf(w.start to netKey(w.net), w.end to netKey(w.net)) }
         val pieces = wires.flatMap { w ->
             val cuts = contacts.filter { (pt, key) -> key == netKey(w.net) && insideSegment(pt, w) }
@@ -869,6 +869,10 @@ object TouchSchematicEngine {
     ): List<CustomWire> {
         val pins = pinConnections(scene).filter { it.compId != comp.spec.id }.map { it.point } +
             listOfNotNull(target?.pinA, target?.pinB)
+        return joinCollinear(wires, pins)
+    }
+
+    internal fun joinCollinear(wires: List<CustomWire>, pins: List<GridPoint>): List<CustomWire> {
         val out = wires.toMutableList()
         var i = 0
         while (i < out.size) {
@@ -897,7 +901,7 @@ object TouchSchematicEngine {
      * Follows [first] from [start] over its corners to the next pin, branch or open end. Returns the
      * wires on the way and that point.
      */
-    private fun chainFrom(
+    internal fun chainFrom(
         wires: List<CustomWire>,
         first: CustomWire,
         start: GridPoint,
@@ -931,25 +935,25 @@ object TouchSchematicEngine {
             if (sameDomain && plainNet(w.net) == from) w.copy(net = NetDomain.ofWire(w.net).prefix + to) else w
         }
 
-    private fun usedNets(circuit: CircuitSpec, wires: List<CustomWire>): Set<String> =
+    internal fun usedNets(circuit: CircuitSpec, wires: List<CustomWire>): Set<String> =
         circuit.components.flatMap { listOf(normalizeNet(it.nodeA), normalizeNet(it.nodeB)) }.toSet() +
             wires.map { plainNet(it.net) }
 
-    private fun freshNet(used: Set<String>): String = generateSequence(1) { it + 1 }.map { "N$it" }.first { it !in used }
+    internal fun freshNet(used: Set<String>): String = generateSequence(1) { it + 1 }.map { "N$it" }.first { it !in used }
 
     private fun GridPoint.shifted(d: GridPoint): GridPoint = GridPoint(x + d.x, y + d.y)
 
     private fun distance(a: GridPoint, b: GridPoint): Float = hypot(a.x - b.x, a.y - b.y)
 
     /** Net name of a wire without the prefix of its domain. */
-    private fun plainNet(wireNet: String): String =
+    internal fun plainNet(wireNet: String): String =
         normalizeNet(wireNet.removePrefix("TH:").removePrefix("CTRL:"))
 
     /**
      * Key of a net on the sheet. A controller reads an electrical net, so both have the same key; a
      * thermal node never equals an electrical net of the same name.
      */
-    private fun netKey(wireNet: String): String =
+    internal fun netKey(wireNet: String): String =
         (if (NetDomain.ofWire(wireNet) == NetDomain.THERMAL) "TH:" else "") + plainNet(wireNet)
 
     /** `true` if [p] lies on [w] but not on one of its ends. */

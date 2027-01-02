@@ -15,6 +15,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsState()
             val speechState by voiceController.state.collectAsState()
+            LaunchedEffect(speechState.errorMessage) { speechState.errorMessage?.let(viewModel::onSpeechError) }
 
             CompositionLocalProvider(LocalAppStrings provides AppStrings.forLanguage(uiState.language)) {
                 JouleonCyberTheme {
@@ -128,8 +130,9 @@ class MainActivity : ComponentActivity() {
                         onToggleDrawMode = { viewModel.onToggleDrawMode() },
                         onNewEmptySchematic = { viewModel.onNewEmptySchematic() },
                         onSelectDrawTool = { tool -> viewModel.onSelectDrawTool(tool) },
-                        onDrawGestureFinished = { start, end -> viewModel.onCanvasDrawGesture(start, end) },
+                        onDrawGestureFinished = { start, end, bend -> viewModel.onCanvasDrawGesture(start, end, bend) },
                         onDrawTap = { pt, hitId -> viewModel.onCanvasDrawTap(pt, hitId) },
+                        onWireEdit = { edit -> viewModel.onCanvasWireEdit(edit) },
                         onMoveComponent = { id, delta -> viewModel.onCanvasMoveComponent(id, delta) },
                         onSaveEditedComponent = { spec -> viewModel.onSaveEditedComponent(spec) },
                         onRotateEditingComponent = { viewModel.onRotateEditingComponent() },
