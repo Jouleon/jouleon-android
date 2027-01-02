@@ -27,14 +27,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +63,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,9 +71,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sign
 import org.jouleon.android.bridge.CircuitSpec
 import org.jouleon.android.bridge.ComponentCurrent
 import org.jouleon.android.bridge.ComponentKind
@@ -89,22 +102,16 @@ import org.jouleon.android.layout.WireSegment
 import org.jouleon.android.ui.FuturisticSymbols.drawComponentSymbol
 import org.jouleon.android.ui.FuturisticSymbols.drawRoundedGround
 import org.jouleon.android.ui.theme.CyberPalette
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.hypot
-import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sign
 
 /**
  * Interactive holographic schematic viewer & finger-touch CAD editor.
  *
  * - **View mode**: 2-finger pinch-zoom & 1/2-finger pan, dots that run with the calculated current, telemetry voltage/temperature
  *   badges, and tap-to-probe selection.
- * - **Draw mode (`ZEICHNEN`)**: 2-finger pinch-zoom & pan ALWAYS active in every tool; in `WERT`/`MOVE`,
+ * - **Draw mode (`ZEICHNEN`)**: 2-finger pinch-zoom & pan ALWAYS active in every tool; with the finger tool,
  *   1-finger drag on a component moves it on the snap grid with live wire rubber-banding (and magnetic
  *   pin auto-connect), drag on empty space pans, and tap edits values & nets; 1-finger drag/tap places
- *   components or draws `DRAHT` wires.
+ *   components or draws wires.
  */
 @Composable
 fun SchematicCanvas(
@@ -121,6 +128,7 @@ fun SchematicCanvas(
     onProbeSelected: (String) -> Unit,
     onToggleDrawMode: () -> Unit = {},
     onNewEmptySchematic: () -> Unit = {},
+    onUndo: () -> Unit = {},
     onSelectDrawTool: (DrawTool) -> Unit = {},
     onDrawGestureFinished: (GridPoint, GridPoint) -> Unit = { _, _ -> },
     onDrawTap: (GridPoint, String?) -> Unit = { _, _ -> },
@@ -600,6 +608,8 @@ fun SchematicCanvas(
         val isEn = s.language == AppLanguage.EN
         val isViewTransformed = abs(userScale - 1f) > 0.03f || hypot(userPan.x, userPan.y) > 4f
 
+        val isNarrow = with(LocalDensity.current) { canvasSize.width.toDp() } < 390.dp
+
         // Header: title and buttons, and in draw mode the tools. All tools are visible when there is
         // room for two rows of parts; otherwise the parts scroll and the actions stay in place.
         Column(
@@ -636,14 +646,22 @@ fun SchematicCanvas(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                if (isDrawMode) {
+                    CanvasChip("", false, CyberPalette.TextPrimary, onUndo, icon = Icons.AutoMirrored.Rounded.Undo, description = s.undoCd)
+                }
                 CanvasChip(s.btnNew, false, CyberPalette.TextPrimary, onNewEmptySchematic, icon = Icons.Rounded.Add, description = s.btnNewCd)
                 CanvasChip(
-                    text = if (isDrawMode) s.btnDone else s.btnDraw,
+                    // On a narrow sheet the check mark is enough, so that all tools beside it stay visible.
+                    text = when {
+                        !isDrawMode -> s.btnDraw
+                        isNarrow -> ""
+                        else -> s.btnDone
+                    },
                     active = isDrawMode,
                     accent = CyberPalette.NeonCyan,
                     onClick = onToggleDrawMode,
                     icon = if (isDrawMode) Icons.Rounded.Check else Icons.Rounded.Draw,
-                    description = s.btnDrawCd,
+                    description = if (isDrawMode) s.btnDone else s.btnDrawCd,
                 )
             }
 
@@ -663,7 +681,7 @@ fun SchematicCanvas(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         parts.forEach { tool ->
-                            ToolChip(tool, tool == selectedTool, isEn, { onSelectDrawTool(tool) }, Modifier.widthIn(min = 44.dp))
+                            ToolChip(tool, tool == selectedTool, isEn, { onSelectDrawTool(tool) })
                         }
                     }
                 }
@@ -680,8 +698,8 @@ fun SchematicCanvas(
                     userPan = Offset.Zero
                 },
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 12.dp, bottom = if (isDrawMode) 36.dp else 12.dp),
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = if (isDrawMode) 36.dp else 12.dp),
                 icon = Icons.Rounded.CenterFocusStrong,
                 description = s.btnResetViewCd,
             )
@@ -701,9 +719,9 @@ fun SchematicCanvas(
 
         if (isDrawMode) {
             Text(
-                text = "${selectedTool.label(isEn)}: ${selectedTool.hint(isEn)}",
+                text = selectedTool.hint(isEn),
                 color = CyberPalette.TextPrimary.copy(alpha = 0.92f),
-                fontSize = 9.sp,
+                fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium,
@@ -743,11 +761,14 @@ private fun CanvasChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
     ) {
-        if (icon != null) Icon(icon, contentDescription = description, tint = content, modifier = Modifier.size(14.dp))
-        Text(text, color = content, style = MaterialTheme.typography.labelMedium, fontSize = 11.sp, maxLines = 1)
+        if (icon != null) Icon(icon, contentDescription = description, tint = content, modifier = Modifier.size(if (text.isEmpty()) 18.dp else 14.dp))
+        if (text.isNotEmpty()) {
+            Text(text, color = content, style = MaterialTheme.typography.labelMedium, fontSize = 11.sp, maxLines = 1)
+        }
     }
 }
 
+/** Tool of the editor, shown by its symbol only. The line below the sheet names the chosen tool. */
 @Composable
 private fun ToolChip(tool: DrawTool, active: Boolean, isEn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val accent = when {
@@ -756,7 +777,52 @@ private fun ToolChip(tool: DrawTool, active: Boolean, isEn: Boolean, onClick: ()
         tool.isThermal -> CyberPalette.NeonMagenta
         else -> CyberPalette.NeonCyan
     }
-    CanvasChip(tool.label(isEn), active, accent, onClick, modifier)
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(CyberPalette.PanelElevated.copy(alpha = 0.92f))
+            .background(accent.copy(alpha = if (active) 0.3f else 0f))
+            .border(if (active) 2.dp else 1.dp, accent.copy(alpha = if (active) 1f else 0.4f), shape)
+            .selectable(selected = active, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = tool.hint(isEn) }
+            .size(width = 44.dp, height = 40.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (tool) {
+            DrawTool.SELECT -> Icon(Icons.Rounded.TouchApp, null, tint = accent, modifier = Modifier.size(22.dp))
+            DrawTool.DELETE -> Icon(Icons.Rounded.Delete, null, tint = accent, modifier = Modifier.size(22.dp))
+            else -> Canvas(Modifier.size(width = 40.dp, height = 32.dp)) { drawToolSymbol(tool, accent) }
+        }
+    }
+}
+
+/** Symbol of [tool] as it looks on the sheet, scaled as a whole to the size of the canvas. */
+private fun DrawScope.drawToolSymbol(tool: DrawTool, accent: Color) {
+    // At scale 1 a part is 72 px wide and at most 62 px high, without its leads.
+    val factor = min(size.width / 88f, size.height / 66f)
+    scale(factor, pivot = center) {
+        when (tool) {
+            DrawTool.WIRE -> {
+                val a = center + Offset(-34f, 20f)
+                val b = center + Offset(34f, -20f)
+                val path = Path().apply {
+                    moveTo(a.x, a.y)
+                    lineTo(center.x, a.y)
+                    lineTo(center.x, b.y)
+                    lineTo(b.x, b.y)
+                }
+                drawPath(path, accent, style = Stroke(4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawCircle(accent, 7f, a)
+                drawCircle(accent, 7f, b)
+            }
+            DrawTool.GND -> scale(1.3f, pivot = center) { drawRoundedGround(center - Offset(0f, 15f), 1f) }
+            else -> drawComponentSymbol(
+                previewKindForTool(tool), center - Offset(42f, 0f), center + Offset(42f, 0f), 1f, accent,
+                isProbed = false, pulsePhase = 1f,
+            )
+        }
+    }
 }
 
 private fun DrawScope.drawWirePreview(wires: List<CustomWire>, fit: FitTransform, color: Color) {

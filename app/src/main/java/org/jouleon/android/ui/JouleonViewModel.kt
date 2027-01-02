@@ -64,6 +64,8 @@ data class CockpitUiState(
     val commandInput: String = "",
     val lastTranscript: String = "",
     val feedbackMessage: String = AppStrings.forLanguage(AppLanguage.fromSystem()).initialFeedback,
+    /** Goes up when the same message has to be shown again, e.g. after a second refused edit. */
+    val feedbackCount: Int = 0,
     val isProcessingVoice: Boolean = false,
     val isSimulating: Boolean = false,
     val nanoStatus: NanoStatus = NanoStatus.CHECKING,
@@ -345,14 +347,8 @@ class JouleonViewModel : ViewModel() {
     }
 
     fun onSelectDrawTool(tool: DrawTool) {
-        _uiState.update { st ->
-            val isEn = st.language == AppLanguage.EN
-            st.copy(
-                isDrawMode = true,
-                selectedTool = tool,
-                feedbackMessage = "${tool.label(isEn)}: ${tool.hint(isEn)}",
-            )
-        }
+        // The line below the sheet says what the tool does, so this needs no message.
+        _uiState.update { it.copy(isDrawMode = true, selectedTool = tool) }
     }
 
     fun onCanvasDrawGesture(startPt: GridPoint, endPt: GridPoint) {
@@ -389,6 +385,7 @@ class JouleonViewModel : ViewModel() {
                     customWires = result.wires,
                     probedTarget = result.touchedComponentId ?: it.probedTarget,
                     feedbackMessage = "[TOUCH] ${result.message}",
+                    feedbackCount = it.feedbackCount + 1,
                 )
             }
             if (!result.refused) simulateIfReady(result.circuit, st.analysis)
@@ -433,7 +430,7 @@ class JouleonViewModel : ViewModel() {
                         }
                         simulateIfReady(res.circuit, st.analysis)
                     } else {
-                        _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${res.message}") }
+                        _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${res.message}", feedbackCount = it.feedbackCount + 1) }
                     }
                 }
             }
@@ -466,7 +463,7 @@ class JouleonViewModel : ViewModel() {
                 rawDelta = rawDelta,
             )
             if (result.refused) {
-                if (result.message != compId) _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}") }
+                if (result.message != compId) _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}", feedbackCount = it.feedbackCount + 1) }
                 return@launch
             }
             pushUndoSnapshot(st)
@@ -519,7 +516,7 @@ class JouleonViewModel : ViewModel() {
         val (basePlacements, baseWires) = TouchSchematicEngine.snapshotPlacements(scene)
         val result = TouchSchematicEngine.rotateComponent(st.circuit, scene, basePlacements, baseWires, comp.id)
         if (result.refused) {
-            _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}") }
+            _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}", feedbackCount = it.feedbackCount + 1) }
             return
         }
         pushUndoSnapshot(st)

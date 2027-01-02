@@ -140,8 +140,8 @@ private val HELP_GROUPS_DE = listOf(
         ),
     ),
     CommandGroup(
-        title = "4. Finger-Zeichnen, Text-Popover & Neu",
-        description = "Tippe oben auf „ZEICHNEN“ (ziehen/tippen, DRAHT, GND, WERT), „NEU“ für ein leeres Schema oder unten auf das Tastatur-Symbol für das schwebende Text-Popover:",
+        title = "4. Finger-Zeichnen, Bubble & Neu",
+        description = "Tippe oben auf „ZEICHNEN“ und wähle ein Symbol (die Zeile unten nennt es), „NEU“ für ein leeres Schema oder die Bubble. Antippen startet die Eingabe mit dem Stern, ••• oder langes Drücken zeigt alle Eingaben, Ziehen verschiebt sie:",
         examples = listOf(
             "Neues Schema",
             "Nur Schaltplan",
@@ -198,8 +198,8 @@ private val HELP_GROUPS_EN = listOf(
         ),
     ),
     CommandGroup(
-        title = "4. Finger Drawing, Text Popover & New",
-        description = "Tap “DRAW” above (drag/tap parts, WIRE, GND, MOVE), “NEW” for a blank canvas, or the Keyboard icon below for the floating text popover:",
+        title = "4. Finger Drawing, Bubble & New",
+        description = "Tap “DRAW” above and choose a symbol (the line below names it), “NEW” for a blank canvas, or the bubble. A tap starts the input with the star, ••• or a long press shows all inputs, and a drag moves it:",
         examples = listOf(
             "New schematic",
             "Schematic only",
