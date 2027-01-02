@@ -56,15 +56,20 @@ object SchematicLayout {
     private const val FEEDBACK_STEP_Y = 72f
     private const val MARGIN_LEFT = 86f
     private const val MARGIN_RIGHT = 136f
-    private const val THERMAL_ROW_STEP_Y = 98f
+    private const val THERMAL_ROW_STEP_Y = 120f
     private const val THERMAL_COL_STEP = 154f
 
     /** Space between two parts of a row, enough for the names of both nets. */
     private const val AUX_PIN_GAP = 40f
 
-    /** Distance of the first lane of a net from its row of thermal or control parts, and of the next one. */
-    private const val AUX_LANE_OFFSET = 30f
-    private const val AUX_LANE_STEP = 10f
+    /**
+     * Distance of the first lane of a net from its row of thermal or control parts, and of the next
+     * one. At most three lanes fit in a row, and all stay more than [TouchSchematicEngine.MERGE_RADIUS]
+     * from the places where a part moved by the grid ([THERMAL_ROW_STEP_Y] is a multiple of it) lands.
+     * Otherwise a small move would join the net of a lane.
+     */
+    private const val AUX_LANE_OFFSET = 16f
+    private const val AUX_LANE_STEP = 5f
 
     fun layout(
         circuit: CircuitSpec,
@@ -277,6 +282,8 @@ object SchematicLayout {
                         val laneY = y + AUX_LANE_OFFSET + lanes++ * AUX_LANE_STEP
                         pts.map { GridPoint(it.x, laneY) }.also { lane ->
                             pts.zip(lane).forEach { (pin, corner) -> wires += WireSegment(aNet, pin, corner) }
+                            // Lanes cross the pins' lines of other nets: a dot marks a real branch.
+                            junctions += lane.drop(1).dropLast(1)
                         }
                     } else {
                         pts
@@ -436,6 +443,12 @@ object SchematicLayout {
                 junctions += p
             }
         }
+
+        // The same where three wire ends of one net meet away from a pin.
+        customWires.flatMap { listOf(it.net to it.start, it.net to it.end) }
+            .groupBy { (net, p) -> net to "${p.x.toInt()}_${p.y.toInt()}" }
+            .filterValues { it.size >= 3 }
+            .forEach { (at, points) -> if (addedJunc.add(at.second)) junctions += points.first().second }
 
         // A pin or wire end on the middle of a wire of its net is connected there: show it.
         fun key(net: String) = net.removePrefix("CTRL:")
