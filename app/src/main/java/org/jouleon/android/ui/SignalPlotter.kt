@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jouleon.android.bridge.AcOutput
@@ -57,6 +60,7 @@ import org.jouleon.android.encyclopedia.calculationArticles
 import org.jouleon.android.ui.theme.CyberPalette
 import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.math.max
 
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
@@ -524,6 +528,13 @@ private fun ColumnScope.TransientOscilloscope(
         }
     }
 
+    val colors = remember(allSeries, activeSeries) {
+        val palette = CyberPalette.TraceColors
+        PlotAxes.colorIndices(allSeries.map { it.label }, activeSeries.map { it.label }, palette.size)
+            .mapValues { palette[it.value] }
+    }
+
+    // Cursor as a part of the time axis, 0 at the left edge of the grid and 1 at the right.
     var cursorFrac by remember(output) { mutableStateOf<Float?>(null) }
 
     // Header bar: trace selector pills + solver badge
@@ -541,7 +552,7 @@ private fun ColumnScope.TransientOscilloscope(
             fontSize = 10.sp,
         )
         allSeries.forEachIndexed { idx, s ->
-            val color = CyberPalette.TraceColors[idx % CyberPalette.TraceColors.size]
+            val color = colors[s.label] ?: traceColor(idx)
             val active = activeSeries.any { it.label == s.label }
             TracePill(
                 label = s.label,
@@ -564,15 +575,7 @@ private fun ColumnScope.TransientOscilloscope(
     Spacer(Modifier.height(6.dp))
 
     // Oscilloscope Canvas with touch crosshair
-    val axisPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = CyberPalette.TextSecondary.toArgb()
-            textSize = 24f
-            typeface = Typeface.MONOSPACE
-        }
-    }
-
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .weight(1f)
@@ -580,120 +583,81 @@ private fun ColumnScope.TransientOscilloscope(
             .background(CyberPalette.VoidBg)
             .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp)),
     ) {
+        val density = LocalDensity.current
+        val narrow = maxWidth < 280.dp
+        val areaW = constraints.maxWidth.toFloat()
+        val areaH = constraints.maxHeight.toFloat()
+        val frame = remember(activeSeries, output.tStop, areaW, areaH, density) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = with(density) { 9.sp.toPx() }
+                typeface = Typeface.MONOSPACE
+            }
+            // As many grid lines as there is room for their labels.
+            val rows = (areaH / (paint.textSize * 2.2f)).toInt() - 1
+            val axes = PlotAxes.build(
+                activeSeries,
+                maxAxes = if (narrow) 2 else 4,
+                divisions = rows.coerceIn(2, 4)..rows.coerceIn(2, 6),
+            )
+            ScopeFrame(axes, areaW, areaH, output.tStop.coerceAtLeast(1e-12), paint)
+        }
+        val currentFrame by rememberUpdatedState(frame)
+        val colorOf = { series: SignalSeries ->
+            colors[series.label] ?: traceColor(0)
+        }
+
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(output) {
-                    detectTapGestures { offset ->
-                        cursorFrac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    }
+                    detectTapGestures { offset -> cursorFrac = currentFrame.timePart(offset.x) }
                 }
                 .pointerInput(output) {
                     detectDragGestures(
                         onDragEnd = {},
-                        onDrag = { change, _ ->
-                            cursorFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        },
+                        onDrag = { change, _ -> cursorFrac = currentFrame.timePart(change.position.x) },
                     )
                 },
         ) {
-            val leftPad = 68f
-            val rightPad = 14f
-            val topPad = 18f
-            val bottomPad = 32f
-            val plotW = (size.width - leftPad - rightPad).coerceAtLeast(10f)
-            val plotH = (size.height - topPad - bottomPad).coerceAtLeast(10f)
+            drawScopeGrid(frame.left, frame.top, frame.width, frame.height, frame.divisions)
+            drawTimeLabels(frame)
+            frame.axes.forEachIndexed { i, axis -> drawYAxis(frame, i, axis, colorOf) }
 
-            drawScopeGrid(leftPad, topPad, plotW, plotH)
-
-            val tMax = output.tStop.coerceAtLeast(1e-12)
-            var yMin = activeSeries.minOfOrNull { it.min } ?: -1.0
-            var yMax = activeSeries.maxOfOrNull { it.max } ?: 1.0
-            val span = yMax - yMin
-            if (span < 1e-9) {
-                yMin -= 1.0
-                yMax += 1.0
-            } else {
-                yMin -= span * 0.1
-                yMax += span * 0.1
-            }
-
-            // Y axis labels
-            val unit = activeSeries.firstOrNull()?.unit ?: "V"
-            axisPaint.textAlign = Paint.Align.RIGHT
-            for (i in 0..4) {
-                val frac = i / 4f
-                val v = yMax - frac * (yMax - yMin)
-                val y = topPad + frac * plotH
-                drawContext.canvas.nativeCanvas.drawText(
-                    SiFormat.format(v, unit, 1),
-                    leftPad - 8f,
-                    y + 7f,
-                    axisPaint,
-                )
-            }
-            // X axis time ticks
-            axisPaint.textAlign = Paint.Align.CENTER
-            for (i in 0..4) {
-                val frac = i / 4f
-                val t = frac * tMax
-                val x = leftPad + frac * plotW
-                drawContext.canvas.nativeCanvas.drawText(
-                    SiFormat.format(t, "s", 1),
-                    x,
-                    topPad + plotH + 24f,
-                    axisPaint,
-                )
-            }
-
-            // Zero reference line if visible
-            if (yMin < 0.0 && yMax > 0.0) {
-                val y0 = topPad + ((yMax - 0.0) / (yMax - yMin)).toFloat() * plotH
-                drawLine(
-                    color = CyberPalette.GridMajor,
-                    start = Offset(leftPad, y0),
-                    end = Offset(leftPad + plotW, y0),
-                    strokeWidth = 1.6f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
-                )
-            }
-
-            // Draw glowing traces
-            activeSeries.forEach { series ->
-                val colorIdx = allSeries.indexOfFirst { it.label == series.label }.coerceAtLeast(0)
-                val color = CyberPalette.TraceColors[colorIdx % CyberPalette.TraceColors.size]
-                drawWaveformSeries(series, color, tMax, yMin, yMax, leftPad, topPad, plotW, plotH)
+            // Draw glowing traces, each on the scale of its own axis
+            frame.axes.forEach { axis ->
+                axis.series.forEach { series ->
+                    drawWaveformSeries(series, colorOf(series), axis.scale, frame)
+                }
             }
 
             // Interactive touch crosshair
             cursorFrac?.let { cf ->
-                val cx = leftPad + ((cf * size.width - leftPad) / plotW).coerceIn(0f, 1f) * plotW
+                val cx = frame.left + cf * frame.width
                 drawLine(
                     color = Color.White.copy(alpha = 0.6f),
-                    start = Offset(cx, topPad),
-                    end = Offset(cx, topPad + plotH),
+                    start = Offset(cx, frame.top),
+                    end = Offset(cx, frame.top + frame.height),
                     strokeWidth = 1.5f,
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
                 )
-                val tCursor = ((cx - leftPad) / plotW).toDouble() * tMax
-                activeSeries.forEach { series ->
-                    val colorIdx = allSeries.indexOfFirst { it.label == series.label }.coerceAtLeast(0)
-                    val color = CyberPalette.TraceColors[colorIdx % CyberPalette.TraceColors.size]
-                    val v = sampleAt(series, tCursor)
-                    val cy = topPad + ((yMax - v) / (yMax - yMin)).toFloat().coerceIn(0f, 1f) * plotH
-                    drawCircle(color.copy(alpha = 0.35f), radius = 10f, center = Offset(cx, cy))
-                    drawCircle(color, radius = 4.5f, center = Offset(cx, cy))
+                frame.axes.forEach { axis ->
+                    axis.series.forEach { series ->
+                        val color = colorOf(series)
+                        val cy = frame.y(axis.scale, sampleAt(series, cf * frame.tMax))
+                        drawCircle(color.copy(alpha = 0.35f), radius = 10f, center = Offset(cx, cy))
+                        drawCircle(color, radius = 4.5f, center = Offset(cx, cy))
+                    }
                 }
             }
         }
 
-        // Cursor HUD readout pill
-        val tCursor = cursorFrac?.let { it.toDouble() * output.tStop }
+        // Cursor HUD readout pill, inside the grid so that it covers no axis
+        val tCursor = cursorFrac?.let { it * frame.tMax }
         if (tCursor != null && activeSeries.isNotEmpty()) {
             val readout = buildString {
                 append("t=")
                 append(SiFormat.format(tCursor, "s", 2))
-                activeSeries.take(2).forEach { s ->
+                activeSeries.take(4).forEach { s ->
                     append(" · ")
                     append(s.label)
                     append("=")
@@ -707,7 +671,11 @@ private fun ColumnScope.TransientOscilloscope(
                 fontSize = 10.sp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
+                    .padding(
+                        start = with(density) { frame.left.toDp() } + 4.dp,
+                        end = with(density) { frame.right.toDp() } + 4.dp,
+                        top = with(density) { frame.top.toDp() } + 2.dp,
+                    )
                     .background(CyberPalette.PanelElevated.copy(alpha = 0.9f), RoundedCornerShape(6.dp))
                     .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -752,7 +720,7 @@ private fun ColumnScope.AcBodePlotter(
     ) {
         Text("BODE", color = CyberPalette.PlasmaAmber, style = MaterialTheme.typography.labelMedium, fontSize = 10.sp)
         output.nodeBode.forEachIndexed { idx, b ->
-            val color = CyberPalette.TraceColors[idx % CyberPalette.TraceColors.size]
+            val color = traceColor(idx)
             TracePill(
                 label = b.label,
                 color = color,
@@ -795,8 +763,8 @@ private fun ColumnScope.AcBodePlotter(
             val logMax = log10(freqs.last().coerceAtLeast(freqs.first() * 1.1))
             val logSpan = (logMax - logMin).coerceAtLeast(1e-6)
 
-            val leftPad = 68f
-            val rightPad = 14f
+            val leftPad = 76f
+            val rightPad = 40f
             val topPad = 16f
             val bottomPad = 28f
             val plotW = (size.width - leftPad - rightPad).coerceAtLeast(10f)
@@ -816,7 +784,7 @@ private fun ColumnScope.AcBodePlotter(
             axisPaint.textAlign = Paint.Align.RIGHT
             drawContext.canvas.nativeCanvas.drawText("${dbMax.toInt()}dB", leftPad - 6f, topPad + 12f, axisPaint)
             drawContext.canvas.nativeCanvas.drawText("${dbMin.toInt()}dB", leftPad - 6f, topPad + magH, axisPaint)
-            drawContext.canvas.nativeCanvas.drawText("+90°", leftPad - 6f, phaseTop + 12f, axisPaint)
+            drawContext.canvas.nativeCanvas.drawText("+180°", leftPad - 6f, phaseTop + 12f, axisPaint)
             drawContext.canvas.nativeCanvas.drawText("-180°", leftPad - 6f, phaseTop + phaseH, axisPaint)
 
             // Frequency tick labels
@@ -835,7 +803,7 @@ private fun ColumnScope.AcBodePlotter(
 
             active.forEach { bode ->
                 val idx = output.nodeBode.indexOfFirst { it.label == bode.label }.coerceAtLeast(0)
-                val color = CyberPalette.TraceColors[idx % CyberPalette.TraceColors.size]
+                val color = traceColor(idx)
                 val magPath = Path()
                 val phasePath = Path()
                 freqs.forEachIndexed { k, f ->
@@ -946,13 +914,136 @@ private fun TelemetryMini(label: String, value: String) {
     }
 }
 
-private fun DrawScope.drawScopeGrid(left: Float, top: Float, w: Float, h: Float) {
+private fun traceColor(index: Int): Color = CyberPalette.TraceColors[index % CyberPalette.TraceColors.size]
+
+/** Places the axes around the grid of the oscilloscope. All lengths in px, [tMax] in s. */
+private class ScopeFrame(
+    val axes: List<PlotAxis>,
+    areaWidth: Float,
+    areaHeight: Float,
+    val tMax: Double,
+    val paint: Paint,
+) {
+    val gap = paint.textSize * 0.3f
+    val dotPitch = paint.textSize * 0.5f
+    val divisions = axes.firstOrNull()?.scale?.divisions ?: 4
+
+    /** Width of the labels of each axis, or of its head where that is wider. */
+    private val widths: List<Float> = axes.map { axis ->
+        val labels = (0..axis.scale.divisions).maxOf { paint.measureText(axis.scale.tickLabel(it)) }
+        max(labels, headWidth(axis)) + 2.5f * gap
+    }
+
+    val left: Float = sideWidth(AxisSide.LEFT)
+
+    /** Without an axis on the right the last time label still needs half of its width there. */
+    val right: Float = max(sideWidth(AxisSide.RIGHT), paint.measureText(timeLabel(4)) / 2 + gap)
+    val top: Float = paint.textSize * 1.9f
+    val width: Float = (areaWidth - left - right).coerceAtLeast(10f)
+    val height: Float = (areaHeight - top - paint.textSize * 1.6f).coerceAtLeast(10f)
+
+    /** Room for the axes of [side]; the outermost one keeps clear of the round corners. */
+    private fun sideWidth(side: AxisSide): Float {
+        val own = axes.indices.filter { axes[it].side == side }
+        return if (own.isEmpty()) 0f else own.sumOf { widths[it].toDouble() }.toFloat() + 1.5f * gap
+    }
+
+    /**
+     * Dots in the colours of the signals name the axis as soon as there is more than one; at most
+     * six, so that the head does not take the width from the grid.
+     */
+    fun dots(axis: PlotAxis): Int = if (axes.size > 1) axis.series.size.coerceAtMost(6) else 0
+
+    fun headWidth(axis: PlotAxis): Float = paint.measureText(axis.scale.unitLabel) + dots(axis) * dotPitch
+
+    /** X of the line of axis [i]; the first axis of a side stands next to the grid. */
+    fun axisX(i: Int): Float {
+        val inner = (0 until i).filter { axes[it].side == axes[i].side }.sumOf { widths[it].toDouble() }.toFloat()
+        return if (axes[i].side == AxisSide.LEFT) left - inner else left + width + inner
+    }
+
+    fun timeLabel(i: Int): String = SiFormat.format(i / 4.0 * tMax, "s", 1)
+
+    fun timePart(x: Float): Float = ((x - left) / width).coerceIn(0f, 1f)
+
+    fun y(scale: AxisScale, value: Double): Float = top + (1f - scale.fraction(value)) * height
+}
+
+private fun DrawScope.drawTimeLabels(frame: ScopeFrame) {
+    frame.paint.color = CyberPalette.TextSecondary.toArgb()
+    frame.paint.textAlign = Paint.Align.CENTER
+    for (i in 0..4) {
+        drawContext.canvas.nativeCanvas.drawText(
+            frame.timeLabel(i),
+            frame.left + i / 4f * frame.width,
+            frame.top + frame.height + frame.paint.textSize * 1.2f,
+            frame.paint,
+        )
+    }
+}
+
+/** Line, ticks, labels and head of axis [index]. An axis of one signal has the colour of the signal. */
+private fun DrawScope.drawYAxis(
+    frame: ScopeFrame,
+    index: Int,
+    axis: PlotAxis,
+    colorOf: (SignalSeries) -> Color,
+) {
+    val paint = frame.paint
+    val canvas = drawContext.canvas.nativeCanvas
+    val scale = axis.scale
+    val several = frame.axes.size > 1
+    val color = if (several && axis.series.size == 1) colorOf(axis.series[0]) else CyberPalette.TextSecondary
+    val x = frame.axisX(index)
+    // Away from the grid: to the left on the left side, to the right on the right side.
+    val out = if (axis.side == AxisSide.LEFT) -1f else 1f
+    val textX = x + out * 1.5f * frame.gap
+
+    paint.color = color.toArgb()
+    paint.textAlign = if (axis.side == AxisSide.LEFT) Paint.Align.RIGHT else Paint.Align.LEFT
+    if (several) {
+        drawLine(color.copy(alpha = 0.7f), Offset(x, frame.top), Offset(x, frame.top + frame.height), 1.5f)
+    }
+    for (i in 0..scale.divisions) {
+        val y = frame.y(scale, scale.tick(i))
+        if (several) drawLine(color.copy(alpha = 0.7f), Offset(x, y), Offset(x + out * frame.gap, y), 1.5f)
+        canvas.drawText(scale.tickLabel(i), textX, y + paint.textSize * 0.35f, paint)
+    }
+
+    // Head: unit, then a dot for each signal that is read on this axis
+    val headY = paint.textSize
+    val dots = frame.dots(axis)
+    val unitX = if (axis.side == AxisSide.LEFT) textX - dots * frame.dotPitch else textX
+    canvas.drawText(scale.unitLabel, unitX, headY, paint)
+    val firstDot = if (axis.side == AxisSide.LEFT) unitX else unitX + paint.measureText(scale.unitLabel)
+    axis.series.take(dots).forEachIndexed { k, series ->
+        drawCircle(
+            color = colorOf(series),
+            radius = frame.dotPitch * 0.36f,
+            center = Offset(firstDot + (k + 0.6f) * frame.dotPitch, headY - paint.textSize * 0.33f),
+        )
+    }
+
+    // Zero reference line if visible; with several axes each has its own zero
+    if (scale.min < 0.0 && scale.max > 0.0) {
+        val y0 = frame.y(scale, 0.0)
+        drawLine(
+            color = if (several) color.copy(alpha = 0.45f) else CyberPalette.GridMajor,
+            start = Offset(frame.left, y0),
+            end = Offset(frame.left + frame.width, y0),
+            strokeWidth = 1.6f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+        )
+    }
+}
+
+private fun DrawScope.drawScopeGrid(left: Float, top: Float, w: Float, h: Float, rows: Int = 4) {
     for (i in 0..8) {
         val x = left + w * (i / 8f)
         drawLine(CyberPalette.GridLine, Offset(x, top), Offset(x, top + h), strokeWidth = 1f)
     }
-    for (i in 0..4) {
-        val y = top + h * (i / 4f)
+    for (i in 0..rows) {
+        val y = top + h * i / rows
         drawLine(CyberPalette.GridLine, Offset(left, y), Offset(left + w, y), strokeWidth = 1f)
     }
 }
@@ -960,42 +1051,36 @@ private fun DrawScope.drawScopeGrid(left: Float, top: Float, w: Float, h: Float)
 private fun DrawScope.drawWaveformSeries(
     series: SignalSeries,
     color: Color,
-    tMax: Double,
-    yMin: Double,
-    yMax: Double,
-    leftPad: Float,
-    topPad: Float,
-    plotW: Float,
-    plotH: Float,
+    scale: AxisScale,
+    frame: ScopeFrame,
 ) {
     val n = minOf(series.times.size, series.values.size)
     if (n < 2) return
-    val ySpan = (yMax - yMin).coerceAtLeast(1e-12)
 
     val linePath = Path()
     val fillPath = Path()
     for (i in 0 until n) {
-        val x = leftPad + (series.times[i] / tMax).toFloat().coerceIn(0f, 1f) * plotW
-        val y = topPad + ((yMax - series.values[i]) / ySpan).toFloat().coerceIn(0f, 1f) * plotH
+        val x = frame.left + (series.times[i] / frame.tMax).toFloat().coerceIn(0f, 1f) * frame.width
+        val y = frame.y(scale, series.values[i])
         if (i == 0) {
             linePath.moveTo(x, y)
-            fillPath.moveTo(x, topPad + plotH)
+            fillPath.moveTo(x, frame.top + frame.height)
             fillPath.lineTo(x, y)
         } else {
             linePath.lineTo(x, y)
             fillPath.lineTo(x, y)
         }
     }
-    val lastX = leftPad + (series.times[n - 1] / tMax).toFloat().coerceIn(0f, 1f) * plotW
-    fillPath.lineTo(lastX, topPad + plotH)
+    val lastX = frame.left + (series.times[n - 1] / frame.tMax).toFloat().coerceIn(0f, 1f) * frame.width
+    fillPath.lineTo(lastX, frame.top + frame.height)
     fillPath.close()
 
     drawPath(
         path = fillPath,
         brush = Brush.verticalGradient(
             colors = listOf(color.copy(alpha = 0.16f), Color.Transparent),
-            startY = topPad,
-            endY = topPad + plotH,
+            startY = frame.top,
+            endY = frame.top + frame.height,
         ),
     )
     // Neon outer glow

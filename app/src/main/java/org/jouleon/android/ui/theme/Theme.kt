@@ -45,6 +45,9 @@ object CyberPalette {
         Color(0xFF009E73), // Okabe-Ito Emerald Teal (currents)
         Color(0xFFCC79A7), // Okabe-Ito Rose Magenta
         Color(0xFFE86A33), // Jouleon Deep Orange
+        Color(0xFFF0E442), // Okabe-Ito Yellow
+        Color(0xFF9D8CFF), // Violet
+        Color(0xFFF5F1E6), // Jouleon Warm Ivory
     )
 }
 

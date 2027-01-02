@@ -10,20 +10,20 @@ import kotlin.math.abs
 object SiFormat {
     fun format(value: Double, unit: String, decimals: Int = 2): String {
         if (!value.isFinite()) return "— $unit"
-        val mag = abs(value)
-        val (scaled, prefix) = when {
-            mag == 0.0 -> 0.0 to ""
-            mag >= 1e9 -> (value / 1e9) to "G"
-            mag >= 1e6 -> (value / 1e6) to "M"
-            mag >= 1e3 -> (value / 1e3) to "k"
-            mag >= 1.0 -> value to ""
-            mag >= 1e-3 -> (value * 1e3) to "m"
-            mag >= 1e-6 -> (value * 1e6) to "µ"
-            mag >= 1e-9 -> (value * 1e9) to "n"
-            mag >= 1e-12 -> (value * 1e12) to "p"
-            else -> value to ""
-        }
-        return "${trimmed(scaled, decimals)} $prefix$unit"
+        val (divisor, prefix) = prefixFor(abs(value))
+        return "${trimmed(value / divisor, decimals)} $prefix$unit"
+    }
+
+    /** Divisor and SI prefix for a value of size [mag], e.g. `1e-3` and `m` for 0.02. */
+    fun prefixFor(mag: Double): Pair<Double, String> = when {
+        mag >= 1e9 -> 1e9 to "G"
+        mag >= 1e6 -> 1e6 to "M"
+        mag >= 1e3 -> 1e3 to "k"
+        mag >= 1.0 || mag < 1e-12 -> 1.0 to ""
+        mag >= 1e-3 -> 1e-3 to "m"
+        mag >= 1e-6 -> 1e-6 to "µ"
+        mag >= 1e-9 -> 1e-9 to "n"
+        else -> 1e-12 to "p"
     }
 
     /** [value] without trailing zeros after the decimal point: 50, not 50.0 and not 5. */
