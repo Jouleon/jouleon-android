@@ -98,6 +98,8 @@ import org.jouleon.android.layout.PlacedComponent
 import org.jouleon.android.layout.SchematicLayout
 import org.jouleon.android.layout.SchematicScene
 import org.jouleon.android.layout.TouchSchematicEngine
+import org.jouleon.android.layout.WireEdit
+import org.jouleon.android.layout.WireEditor
 import org.jouleon.android.layout.WireFlow
 import org.jouleon.android.layout.WireSegment
 import org.jouleon.android.ui.FuturisticSymbols.drawComponentSymbol
@@ -112,7 +114,7 @@ import org.jouleon.android.ui.theme.CyberPalette
  * - **Draw mode (`ZEICHNEN`)**: 2-finger pinch-zoom & pan ALWAYS active in every tool; with the finger tool,
  *   1-finger drag on a component moves it on the snap grid with live wire rubber-banding (and magnetic
  *   pin auto-connect), drag on empty space pans, and tap edits values & nets; 1-finger drag/tap places
- *   components or draws wires.
+ *   components or draws wires. A wire can be dragged, flipped with a tap and deleted ([WireEditor]).
  */
 @Composable
 fun SchematicCanvas(
@@ -131,9 +133,10 @@ fun SchematicCanvas(
     onNewEmptySchematic: () -> Unit = {},
     onUndo: () -> Unit = {},
     onSelectDrawTool: (DrawTool) -> Unit = {},
-    onDrawGestureFinished: (GridPoint, GridPoint) -> Unit = { _, _ -> },
+    onDrawGestureFinished: (GridPoint, GridPoint, Float) -> Unit = { _, _, _ -> },
     onDrawTap: (GridPoint, String?) -> Unit = { _, _ -> },
     onMoveComponent: (String, GridPoint) -> Unit = { _, _ -> },
+    onWireEdit: (WireEdit) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scene = remember(circuit, customPlacements, customWires) {
@@ -153,6 +156,9 @@ fun SchematicCanvas(
     var dragStartScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
     var dragCurrentScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
     var movingCompId by remember(isDrawMode, selectedTool) { mutableStateOf<String?>(null) }
+    // Twice the area between the way of the finger and the straight line: the side for the corner of a wire.
+    var dragBend by remember(isDrawMode, selectedTool) { mutableFloatStateOf(0f) }
+    var movingWire by remember(isDrawMode, selectedTool) { mutableStateOf<WireEdit.Move?>(null) }
     var moveDeltaScene by remember(isDrawMode, selectedTool) { mutableStateOf<GridPoint?>(null) }
 
     // The preview is the edit itself, calculated but not applied. Only a new finger position recalculates it.
@@ -167,6 +173,9 @@ fun SchematicCanvas(
             }
         }
     }
+    val wireMovePreview by remember(scene, isDrawMode, selectedTool) {
+        derivedStateOf { movingWire?.let { WireEditor.apply(circuit, scene, customPlacements, customWires, it) } }
+    }
     val wirePreview by remember(scene, isDrawMode, selectedTool) {
         derivedStateOf {
             val start = dragStartScene
@@ -175,7 +184,7 @@ fun SchematicCanvas(
                 null
             } else {
                 TouchSchematicEngine.wireEnds(scene, start, end) to
-                    TouchSchematicEngine.connectWire(circuit, scene, customPlacements, customWires, start, end)
+                    TouchSchematicEngine.connectWire(circuit, scene, customPlacements, customWires, start, end, dragBend)
             }
         }
     }
@@ -183,6 +192,7 @@ fun SchematicCanvas(
     val currentOnProbeSelected by rememberUpdatedState(onProbeSelected)
     val currentOnDrawGestureFinished by rememberUpdatedState(onDrawGestureFinished)
     val currentOnDrawTap by rememberUpdatedState(onDrawTap)
+    val currentOnWireEdit by rememberUpdatedState(onWireEdit)
     val currentOnMoveComponent by rememberUpdatedState(onMoveComponent)
 
     val infiniteTransition = rememberInfiniteTransition(label = "currentReplay")
@@ -257,6 +267,7 @@ fun SchematicCanvas(
                     moveDeltaScene = null
                     dragStartScene = null
                     dragCurrentScene = null
+                    movingWire = null
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (canvasSize.width <= 0f || canvasSize.height <= 0f) return@awaitEachGesture
@@ -265,7 +276,13 @@ fun SchematicCanvas(
                         val startFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve, bottomReserve)
                         val downPos = down.position
                         val downScene = startFit.toScene(downPos)
-                        val hitCompAtDown = findHitComponent(downPos, scene, startFit, minDistPx = 24.dp.toPx())
+                        val nearComp = findHitComponent(downPos, scene, startFit, minDistPx = 24.dp.toPx())
+                        // For these tools a wire counts too: the nearer one of both is meant, at a pin the part.
+                        val compDist = nearComp?.let { pointToSegmentDistance(downPos, startFit.toScreen(it.pinA), startFit.toScreen(it.pinB)) }
+                        val wireDist = WireEditor.distanceToWire(scene, downScene)?.times(startFit.scale)
+                        val isOnWire = isDrawMode && (selectedTool == DrawTool.SELECT || selectedTool == DrawTool.DELETE) &&
+                            wireDist != null && wireDist < 20.dp.toPx() && (compDist == null || wireDist + 2.dp.toPx() < compDist)
+                        val hitCompAtDown = nearComp.takeUnless { isOnWire }
 
                         var isMultiTouch = false
                         var isCancelled = false
@@ -274,6 +291,8 @@ fun SchematicCanvas(
                         var activeMoveDelta: GridPoint? = null
                         var activeDragStart: GridPoint? = null
                         var activeDragCurrent: GridPoint? = null
+                        var activeWireMove: WireEdit.Move? = null
+                        var bend = 0f
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -292,6 +311,8 @@ fun SchematicCanvas(
                                     activeMoveDelta = null
                                     activeDragStart = null
                                     activeDragCurrent = null
+                                    activeWireMove = null
+                                    movingWire = null
                                     movingCompId = null
                                     moveDeltaScene = null
                                     dragStartScene = null
@@ -331,6 +352,12 @@ fun SchematicCanvas(
                                             movingCompId = activeMoveId
                                             moveDeltaScene = delta
                                             change.consume()
+                                        } else if (isOnWire) {
+                                            val curFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve, bottomReserve)
+                                            val curScene = curFit.toScene(change.position)
+                                            activeWireMove = WireEdit.Move(downScene, GridPoint(curScene.x - downScene.x, curScene.y - downScene.y))
+                                            movingWire = activeWireMove
+                                            change.consume()
                                         } else {
                                             userPan += posDelta
                                             change.consume()
@@ -338,6 +365,9 @@ fun SchematicCanvas(
                                     } else if (selectedTool == DrawTool.WIRE || selectedTool.isComponent) {
                                         val curFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve, bottomReserve)
                                         val curScene = curFit.toScene(change.position)
+                                        val last = activeDragCurrent ?: downScene
+                                        bend += (last.x - downScene.x) * (curScene.y - downScene.y) - (last.y - downScene.y) * (curScene.x - downScene.x)
+                                        dragBend = bend
                                         activeDragStart = downScene
                                         activeDragCurrent = curScene
                                         dragStartScene = downScene
@@ -368,13 +398,19 @@ fun SchematicCanvas(
                         moveDeltaScene = null
                         dragStartScene = null
                         dragCurrentScene = null
+                        movingWire = null
 
                         if (isMultiTouch || isCancelled) {
                             return@awaitEachGesture
                         }
 
                         if (!movedPastSlop) {
-                            if (isDrawMode) {
+                            val groundPin = if (isDrawMode && selectedTool == DrawTool.DELETE) findHitGround(downPos, scene, startFit, 8.dp.toPx()) else null
+                            if (groundPin != null) {
+                                currentOnWireEdit(WireEdit.RemoveGround(groundPin))
+                            } else if (isOnWire) {
+                                currentOnWireEdit(if (selectedTool == DrawTool.DELETE) WireEdit.Delete(downScene) else WireEdit.Flip(downScene))
+                            } else if (isDrawMode) {
                                 currentOnDrawTap(downScene, hitCompAtDown?.spec?.id)
                             } else {
                                 val tapFit = computeFitTransform(canvasSize, scene.width, scene.height, userScale, userPan, topReserve, bottomReserve)
@@ -400,8 +436,10 @@ fun SchematicCanvas(
                             }
                         } else if (finishedMoveId != null && finishedMoveDelta != null) {
                             currentOnMoveComponent(finishedMoveId, finishedMoveDelta)
+                        } else if (activeWireMove != null) {
+                            currentOnWireEdit(activeWireMove)
                         } else if (finishedDragStart != null && finishedDragEnd != null) {
-                            currentOnDrawGestureFinished(finishedDragStart, finishedDragEnd)
+                            currentOnDrawGestureFinished(finishedDragStart, finishedDragEnd, bend)
                         }
                     }
                 },
@@ -570,6 +608,17 @@ fun SchematicCanvas(
                 drawComponentSymbol(movingComp.spec.kind, sA, sB, fit.scale, accent, isProbed = true, pulsePhase = pulsePhase)
                 drawPinHalo(sA, plan.joinsA && plan.refusal == null, accent)
                 drawPinHalo(sB, plan.joinsB && plan.refusal == null, accent)
+            }
+
+            // Live preview while a wire is dragged
+            wireMovePreview?.let { result ->
+                val color = if (result.refused) CyberPalette.ErrorRed else CyberPalette.PlasmaAmber
+                val move = movingWire
+                if (!result.refused) {
+                    drawWirePreview(result.wires.filterNot { TouchSchematicEngine.isDrawn(scene, it) }, fit, color)
+                } else if (move != null && result.message.isNotBlank()) {
+                    drawCircle(color, radius = 9.dp.toPx(), center = fit.toScreen(GridPoint(move.at.x + move.delta.x, move.at.y + move.delta.y)), style = Stroke(2.dp.toPx()))
+                }
             }
 
             // 5b. Live preview under the user's finger while drawing a wire
@@ -1153,6 +1202,16 @@ private fun pointToSegmentDistance(p: Offset, a: Offset, b: Offset): Float {
     val projY = a.y + t * dy
     return hypot(p.x - projX, p.y - projY)
 }
+
+/** Pin whose ground symbol is at [tap]. The symbol hangs below the pin; the pin itself belongs to the part. */
+private fun findHitGround(tap: Offset, scene: SchematicScene, fit: FitTransform, tolerance: Float): GridPoint? =
+    scene.badges.filter { it.isGround }.map { it.position to fit.toScreen(it.position) }
+        .filter { (_, pt) ->
+            val symbol = (30f * fit.scale).coerceIn(20f, 44f)
+            abs(tap.x - pt.x) < (17f * fit.scale).coerceIn(12f, 26f) + tolerance &&
+                tap.y > pt.y + symbol * 0.35f && tap.y < pt.y + symbol + tolerance
+        }
+        .minByOrNull { (_, pt) -> hypot(tap.x - pt.x, tap.y - pt.y) }?.first
 
 private fun findHitComponent(
     tap: Offset,

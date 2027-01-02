@@ -24,6 +24,8 @@ import org.jouleon.android.layout.DrawTool
 import org.jouleon.android.layout.GridPoint
 import org.jouleon.android.layout.SchematicLayout
 import org.jouleon.android.layout.TouchSchematicEngine
+import org.jouleon.android.layout.WireEdit
+import org.jouleon.android.layout.WireEditor
 import org.jouleon.android.photo.PhotoImportResult
 import org.jouleon.android.photo.PhotoSchematicDraft
 import org.jouleon.android.photo.PhotoSchematicImporter
@@ -364,7 +366,8 @@ class JouleonViewModel : ViewModel() {
         _uiState.update { it.copy(isDrawMode = true, selectedTool = tool) }
     }
 
-    fun onCanvasDrawGesture(startPt: GridPoint, endPt: GridPoint) {
+    /** [bend] tells on which side of the straight line the finger went, see `WireRouter.bendOf`. */
+    fun onCanvasDrawGesture(startPt: GridPoint, endPt: GridPoint, bend: Float = 0f) {
         viewModelScope.launch {
             val st = _uiState.value
             val scene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
@@ -376,6 +379,7 @@ class JouleonViewModel : ViewModel() {
                     wires = st.customWires,
                     rawStart = startPt,
                     rawEnd = endPt,
+                    bend = bend,
                 )
                 st.selectedTool.isComponent -> TouchSchematicEngine.placeComponent(
                     circuit = st.circuit,
@@ -458,6 +462,31 @@ class JouleonViewModel : ViewModel() {
                     onCanvasDrawGesture(scenePt, scenePt)
                 }
             }
+        }
+    }
+
+    fun onCanvasWireEdit(edit: WireEdit) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            val scene = SchematicLayout.layout(st.circuit, st.customPlacements, st.customWires)
+            val (basePlacements, baseWires) = TouchSchematicEngine.snapshotPlacements(scene)
+            val result = WireEditor.apply(st.circuit, scene, basePlacements, baseWires, edit)
+            if (!result.refused) pushUndoSnapshot(st)
+            if (result.message.isBlank()) return@launch
+            _uiState.update {
+                if (result.refused) {
+                    it.copy(feedbackCount = it.feedbackCount + 1, feedbackMessage = "[TOUCH] ${result.message}")
+                } else {
+                    it.copy(
+                        circuit = result.circuit,
+                        customPlacements = result.placements,
+                        customWires = result.wires,
+                        feedbackCount = it.feedbackCount + 1,
+                        feedbackMessage = "[TOUCH] ${result.message}",
+                    )
+                }
+            }
+            if (result.circuit != st.circuit) simulateIfReady(result.circuit, st.analysis)
         }
     }
 

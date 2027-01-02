@@ -21,10 +21,17 @@ internal class WireRouter(
 ) {
     private val wires = wires.toMutableList()
 
-    /** Path from [a] to [b] for the net [key]; the new wires count as drawn for the next path. */
-    fun route(net: String, key: String, a: GridPoint, b: GridPoint): List<CustomWire> {
+    /**
+     * Path from [a] to [b] for the net [key]; the new wires count as drawn for the next path. [bend] is
+     * [bendOf] the way of the finger: a path with its corners on this side is preferred.
+     */
+    fun route(net: String, key: String, a: GridPoint, b: GridPoint, bend: Float = 0f): List<CustomWire> {
         if (hypot(a.x - b.x, a.y - b.y) < 1f) return emptyList()
-        val best = candidates(a, b).minBy { cost(it, key, a, b) }
+        val best = candidates(a, b).minBy { path ->
+            // A small bend is no wish, only an unsteady finger.
+            val isWish = abs(bend) > MIN_BEND * abs((b.x - a.x) * (b.y - a.y))
+            cost(path, key, a, b) + if (isWish && bendOf(path) * bend < 0f) OTHER_SIDE else 0f
+        }
         val out = best.zipWithNext { p, q -> CustomWire(net, p, q) }
         wires += out.map { it to key }
         return out
@@ -91,6 +98,22 @@ internal class WireRouter(
         return cost
     }
 
+    /**
+     * `true` if a wire of the net [key] from [p] to [q] would touch another net or run along a part.
+     * What touches at one of the points [except] does not count: the wire was there before.
+     */
+    fun isBlocked(p: GridPoint, q: GridPoint, key: String, except: List<GridPoint>): Boolean {
+        fun touches(pt: GridPoint, s: GridPoint, e: GridPoint) = onSegment(pt, s, e) && except.none { near(it, pt) }
+        return pins.any { (pin, pinKey) -> pinKey != key && touches(pin, p, q) } ||
+            wires.any { (w, wireKey) ->
+                wireKey != key && (
+                    overlap(p, q, w.start, w.end) > TOL || touches(w.start, p, q) || touches(w.end, p, q) ||
+                        touches(p, w.start, w.end) || touches(q, w.start, w.end)
+                    )
+            } ||
+            bodies.any { (s, e) -> overlap(p, q, s, e) > BODY_END }
+    }
+
     private fun near(p: GridPoint, q: GridPoint) = hypot(p.x - q.x, p.y - q.y) <= TOL
 
     /** Common length of two segments on one horizontal or vertical line, else 0. */
@@ -121,6 +144,17 @@ internal class WireRouter(
         private const val THROUGH_PART = 200f
         private const val ALONG_PART = 500f
         private const val TOUCH = 3000f
+        private const val OTHER_SIDE = 80f
+        private const val MIN_BEND = 0.15f
+
+        /**
+         * Twice the area between [path] and the straight line between its ends. The sign tells on which
+         * side of the line the path runs.
+         */
+        fun bendOf(path: List<GridPoint>): Float {
+            val a = path.first()
+            return path.zipWithNext { p, q -> (p.x - a.x) * (q.y - a.y) - (p.y - a.y) * (q.x - a.x) }.sum()
+        }
 
         /** `true` if [p] lies on the segment, ends included. */
         fun onSegment(p: GridPoint, s: GridPoint, e: GridPoint, tol: Float = TOL): Boolean {

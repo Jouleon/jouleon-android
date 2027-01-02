@@ -14,6 +14,8 @@ import org.jouleon.android.layout.SchematicLayout
 import org.jouleon.android.layout.SchematicScene
 import org.jouleon.android.layout.TouchEditResult
 import org.jouleon.android.layout.TouchSchematicEngine
+import org.jouleon.android.layout.WireEdit
+import org.jouleon.android.layout.WireEditor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -477,5 +479,159 @@ class TouchEditorMoveTest {
             }
         }
         assertTrue("${broken.size} of ${templates.size * 100}:\n" + broken.take(15).joinToString("\n"), broken.isEmpty())
+    }
+
+    private fun Sheet.edit(e: WireEdit) = WireEditor.apply(circuit, scene, placements, wires, e)
+
+    private fun middle(w: CustomWire) = GridPoint((w.start.x + w.end.x) / 2, (w.start.y + w.end.y) / 2)
+
+    /** R1 from (80,120) to (200,120), C1 from (360,240) down: joined by a wire with one corner. */
+    private fun corner(): Sheet {
+        val circuit = CircuitSpec("t", listOf(r("R1", "IN", "OUT"), ComponentSpec("C1", ComponentKind.Capacitor(1e-6), "OUT", "GND")))
+        val places = mapOf("R1" to at(80, 120, 200, 120), "C1" to at(360, 240, 360, 360))
+        val wires = listOf(
+            CustomWire("OUT", GridPoint(200f, 120f), GridPoint(360f, 120f)),
+            CustomWire("OUT", GridPoint(360f, 120f), GridPoint(360f, 240f)),
+        )
+        return Sheet(circuit, places, wires)
+    }
+
+    private fun Sheet.corners() = wires.flatMap { listOf(it.start, it.end) }.toSet()
+
+    @Test
+    fun aTapPutsTheCornerOfAWireOnTheOtherSideAndBack() {
+        val start = corner()
+        val flipped = start.after(start.edit(WireEdit.Flip(GridPoint(280f, 120f))))
+        assertTrue("${flipped.wires}", GridPoint(200f, 240f) in flipped.corners())
+        assertTrue(GridPoint(360f, 120f) !in flipped.corners())
+        assertEquals(start.circuit, flipped.circuit)
+        assertEquals(start.pairs(), flipped.pairs())
+        val back = flipped.after(flipped.edit(WireEdit.Flip(GridPoint(200f, 180f))))
+        assertEquals(start.corners(), back.corners())
+    }
+
+    @Test
+    fun aCornerDoesNotFlipOntoAnotherNet() {
+        val start = corner()
+        val blocked = Sheet(
+            start.circuit.copy(components = start.circuit.components + r("R2", "X", "Y")),
+            start.placements + ("R2" to at(200, 200, 40, 200)),
+            start.wires,
+        )
+        val flipped = blocked.after(blocked.edit(WireEdit.Flip(GridPoint(280f, 120f))))
+        assertEquals(blocked.pairs(), flipped.pairs())
+        assertTrue("${flipped.wires}", GridPoint(200f, 240f) !in flipped.corners())
+    }
+
+    @Test
+    fun aDraggedWirePieceStaysConnectedAtBothEnds() {
+        val start = corner()
+        // The left end is a pin: it gets a piece of its own. The corner on the right goes along.
+        val up = start.after(start.edit(WireEdit.Move(GridPoint(280f, 120f), GridPoint(0f, -45f))))
+        assertEquals(
+            setOf(GridPoint(200f, 120f), GridPoint(200f, 80f), GridPoint(360f, 80f), GridPoint(360f, 240f)),
+            up.corners(),
+        )
+        assertEquals(start.pairs(), up.pairs())
+        val back = up.after(up.edit(WireEdit.Move(GridPoint(280f, 80f), GridPoint(0f, 40f))))
+        assertEquals(start.corners(), back.corners())
+        assertEquals(start.circuit, back.circuit)
+    }
+
+    @Test
+    fun deletingAWireSplitsItsNet() {
+        val start = corner()
+        val cut = start.after(start.edit(WireEdit.Delete(GridPoint(360f, 180f))))
+        assertEquals(emptyList<CustomWire>(), cut.wires)
+        val r1 = cut.circuit.components.first { it.id == "R1" }
+        val c1 = cut.circuit.components.first { it.id == "C1" }
+        assertEquals("OUT", r1.nodeB)
+        assertTrue(c1.nodeA, c1.nodeA !in listOf("IN", "OUT", "GND"))
+        val again = cut.after(cut.wire(GridPoint(200f, 120f), GridPoint(360f, 240f)))
+        assertEquals(start.pairs(), again.pairs())
+    }
+
+    @Test
+    fun deletingOneOfTwoWaysKeepsTheNet() {
+        val start = corner()
+        val loop = Sheet(
+            start.circuit, start.placements,
+            start.wires + CustomWire("OUT", GridPoint(200f, 120f), GridPoint(200f, 240f)) + CustomWire("OUT", GridPoint(200f, 240f), GridPoint(360f, 240f)),
+        )
+        val cut = loop.after(loop.edit(WireEdit.Delete(GridPoint(280f, 120f))))
+        assertEquals(loop.circuit, cut.circuit)
+        assertEquals(2, cut.wires.size)
+    }
+
+    @Test
+    fun deletingAGroundSymbolOrASenseLineChangesOnlyWhatItSays() {
+        val start = corner()
+        val open = start.after(start.edit(WireEdit.RemoveGround(GridPoint(360f, 360f))))
+        assertTrue(open.circuit.components.first { it.id == "C1" }.nodeB != "GND")
+        assertTrue(start.edit(WireEdit.RemoveGround(GridPoint(80f, 120f))).refused)
+
+        val bare = sheet("buck_regulated")
+        val control = bare.circuit.components.first { it.kind is ComponentKind.PiController }
+        val load = bare.circuit.components.first { it.kind is ComponentKind.Resistor }
+        val drawn = bare.wire(bare.pin("${control.id}.A"), bare.pin("${load.id}.A"))
+        val buck = bare.after(drawn)
+        val sense = buck.wires.first { it.net.startsWith("CTRL:") }
+        val cut = buck.after(buck.edit(WireEdit.Delete(middle(sense))))
+        assertEquals("$sense in ${buck.wires}", buck.circuit, cut.circuit)
+        assertTrue("${cut.wires} of ${buck.wires}", cut.wires.none { it.net.startsWith("CTRL:") })
+    }
+
+    @Test
+    fun theCornerOfANewWireFollowsTheFinger() {
+        val bare = Sheet(corner().circuit, corner().placements, emptyList())
+        val a = GridPoint(200f, 120f)
+        val b = GridPoint(360f, 240f)
+        for (corner in listOf(GridPoint(360f, 120f), GridPoint(200f, 240f))) {
+            val bend = (corner.x - a.x) * (b.y - a.y) - (corner.y - a.y) * (b.x - a.x)
+            val r = TouchSchematicEngine.connectWire(bare.circuit, bare.scene, bare.placements, bare.wires, a, b, bend)
+            assertTrue("$corner: ${r.wires}", corner in r.wires.flatMap { listOf(it.start, it.end) })
+        }
+    }
+
+    /** Every wire of every template: an edit never joins foreign pins, and only a deletion takes a connection away. */
+    @Test
+    fun wireEditsKeepDrawingAndNetlistOfEveryTemplateInStep() {
+        val broken = mutableListOf<String>()
+        var applied = 0
+        val random = Random(11)
+        val sheets = templates.flatMap { name ->
+            // Each template as it is, and with wires that were laid by moving parts.
+            generateSequence(sheet(name)) { s ->
+                s.after(s.move(s.circuit.components.random(random).id, random.nextInt(-4, 5) * 40f, random.nextInt(-3, 4) * 40f))
+            }.take(8).filterIndexed { i, _ -> i % 2 == 0 || i == 7 }.map { name to it }.toList()
+        }
+        for ((name, start) in sheets) {
+            for (w in start.wires) {
+                val at = middle(w)
+                val edits = listOf(0f to 40f, 0f to -80f, 40f to 0f, -80f to 0f).map { (dx, dy) -> WireEdit.Move(at, GridPoint(dx, dy)) } +
+                    WireEdit.Flip(at) + WireEdit.Delete(at)
+                for (e in edits) {
+                    val result = start.edit(e)
+                    if (!result.refused) applied++
+                    val next = start.after(result)
+                    val (right, wrong) = next.pairs()
+                    val (rightBefore, wrongBefore) = start.pairs()
+                    // The template thermal_rc draws two nets on one line: pins that lose their wire still lie on the other net.
+                    val known = if (e is WireEdit.Delete) wrongBefore + rightBefore else wrongBefore
+                    if (!known.containsAll(wrong)) broken += "$name $e joins ${wrong - wrongBefore}"
+                    if (e !is WireEdit.Delete) {
+                        if (next.circuit != start.circuit) broken += "$name $e changes the netlist"
+                        if (right != rightBefore) broken += "$name $e loses ${rightBefore - right}, adds ${right - rightBefore}"
+                    } else {
+                        // Pins that the wire joined are on one net only if they are still drawn together or are ground or ambient.
+                        val still = (rightBefore - right).filter { (p, q) -> next.nets[p] == next.nets[q] }
+                            .filterNot { (p, q) -> next.nets[p].orEmpty().removePrefix("TH:") in listOf("GND", "TAMB") || p.startsWith("CTRL") || q.startsWith("CTRL") }
+                        if (still.isNotEmpty()) broken += "$name $e leaves $still on one net"
+                    }
+                }
+            }
+        }
+        assertTrue("$applied edits applied", applied > 500)
+        assertTrue("${broken.size}:\n" + broken.take(15).joinToString("\n"), broken.isEmpty())
     }
 }

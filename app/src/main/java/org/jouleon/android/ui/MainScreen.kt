@@ -37,6 +37,7 @@ import org.jouleon.android.bridge.ComponentSpec
 import org.jouleon.android.encyclopedia.calculationArticles
 import org.jouleon.android.layout.DrawTool
 import org.jouleon.android.layout.GridPoint
+import org.jouleon.android.layout.WireEdit
 import org.jouleon.android.ui.theme.CyberPalette
 import org.jouleon.android.voice.SpeechUiState
 
@@ -66,9 +67,10 @@ fun MainScreen(
     onToggleDrawMode: () -> Unit,
     onNewEmptySchematic: () -> Unit,
     onSelectDrawTool: (DrawTool) -> Unit,
-    onDrawGestureFinished: (GridPoint, GridPoint) -> Unit,
+    onDrawGestureFinished: (GridPoint, GridPoint, Float) -> Unit,
     onDrawTap: (GridPoint, String?) -> Unit,
     onMoveComponent: (String, GridPoint) -> Unit,
+    onWireEdit: (WireEdit) -> Unit,
     onSaveEditedComponent: (ComponentSpec) -> Unit,
     onRotateEditingComponent: () -> Unit,
     onDeleteEditingComponent: () -> Unit,
@@ -183,6 +185,7 @@ fun MainScreen(
                         onDrawGestureFinished = onDrawGestureFinished,
                         onDrawTap = onDrawTap,
                         onMoveComponent = onMoveComponent,
+                        onWireEdit = onWireEdit,
                         modifier = Modifier
                             .fillMaxHeight()
                             .weight(0.5f),
@@ -231,6 +234,7 @@ fun MainScreen(
                             onDrawGestureFinished = onDrawGestureFinished,
                             onDrawTap = onDrawTap,
                             onMoveComponent = onMoveComponent,
+                            onWireEdit = onWireEdit,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(if (uiState.viewportMode == ViewportMode.SPLIT) 0.46f else 1f),
