@@ -272,7 +272,7 @@ fun MainScreen(
             isProcessing = uiState.isProcessingVoice,
             rmsDb = speechState.rmsDb,
             transcript = speechState.partialTranscript,
-            message = speechState.errorMessage ?: uiState.feedbackMessage,
+            message = uiState.feedbackMessage,
             messageCount = uiState.feedbackCount,
             nanoStatus = uiState.nanoStatus,
             lastTranscript = uiState.lastTranscript,

@@ -15,6 +15,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsState()
             val speechState by voiceController.state.collectAsState()
+            LaunchedEffect(speechState.errorMessage) { speechState.errorMessage?.let(viewModel::onSpeechError) }
 
             CompositionLocalProvider(LocalAppStrings provides AppStrings.forLanguage(uiState.language)) {
                 JouleonCyberTheme {

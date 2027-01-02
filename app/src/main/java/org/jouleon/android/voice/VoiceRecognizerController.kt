@@ -23,7 +23,7 @@ data class SpeechUiState(
 )
 
 /**
- * Resilient Android SpeechRecognizer wrapper driving the reactive Voice Orb HUD.
+ * Resilient Android SpeechRecognizer wrapper that drives the input bubble.
  *
  * Handles regional locales (e.g. `de-LI`, `de-CH`, `de-AT` -> `de-DE`) without forcing offline
  * packs that trigger `ERROR_LANGUAGE_NOT_SUPPORTED (12)` or `ERROR_SERVER_DISCONNECTED (11)`,

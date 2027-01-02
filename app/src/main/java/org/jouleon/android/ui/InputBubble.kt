@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -75,11 +76,14 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,8 +140,10 @@ object BubblePrefs {
         prefs(context).edit().putFloat(KEY_X, place.x).putFloat(KEY_Y, place.y).apply()
 }
 
-private val BUBBLE = 56.dp
-private val MORE = 30.dp
+/** Side of the whole control: the round button with the small menu button on its upper left rim. */
+private val BUBBLE = 68.dp
+private val BUTTON = 56.dp
+private val MORE = 28.dp
 private val MARGIN = 8.dp
 private val MENU_WIDTH = 268.dp
 
@@ -173,6 +179,7 @@ fun InputBubble(
     val density = LocalDensity.current
     var default by remember { mutableStateOf(BubblePrefs.action(context)) }
     var place by remember { mutableStateOf(BubblePrefs.place(context)) }
+    var dragStart by remember { mutableStateOf(place) }
     var area by remember { mutableStateOf(Size.Zero) }
     var isOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -182,11 +189,15 @@ fun InputBubble(
         isProcessing -> s.processingBanner
         else -> message
     }
+    // The number of the last message that was shown, so that a turn of the device does not repeat it.
+    var shownCount by rememberSaveable { mutableIntStateOf(-1) }
     var isFresh by remember { mutableStateOf(false) }
-    // Also after each spoken or typed command, whose answer can be the same as before.
-    LaunchedEffect(message, messageCount, isListening, isProcessing) {
-        isFresh = message.isNotBlank()
-        delay(MESSAGE_MS)
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(messageCount) {
+        if (messageCount == shownCount) return@LaunchedEffect
+        shownCount = messageCount
+        isFresh = true
+        delay(accessibility?.calculateRecommendedTimeoutMillis(MESSAGE_MS, containsIcons = false, containsText = true) ?: MESSAGE_MS)
         isFresh = false
     }
 
@@ -237,23 +248,29 @@ fun InputBubble(
                     },
                     modifier = Modifier.layoutId("menu"),
                 )
-            } else if (isListening || isProcessing || isFresh) {
-                Text(
-                    text = status,
-                    color = if (isListening) CyberPalette.NeonCyan else CyberPalette.TextPrimary,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .layoutId("message")
-                        .widthIn(max = 300.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CyberPalette.PanelElevated.copy(alpha = 0.96f))
-                        .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp))
-                        .clickable { onOpenCommandPopover(lastTranscript.isNotBlank()) }
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                )
+            }
+            // The box is always there, so that a screen reader speaks each change of its text. It takes no
+            // touches: the sheet and the plot below stay usable.
+            Box(
+                Modifier
+                    .layoutId("message")
+                    .widthIn(max = 300.dp)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            ) {
+                if (!isOpen && (isListening || isProcessing || isFresh)) {
+                    Text(
+                        text = status,
+                        color = if (isListening) CyberPalette.NeonCyan else CyberPalette.TextPrimary,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyberPalette.PanelElevated.copy(alpha = 0.96f))
+                            .border(1.dp, CyberPalette.BorderGlow, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
             }
             Bubble(
                 action = default,
@@ -264,8 +281,13 @@ fun InputBubble(
                 // While it listens, a tap always stops, whatever the default is.
                 onTap = { if (isListening) onVoiceClick() else if (isOpen) isOpen = false else run(default) },
                 onMenu = { isOpen = !isOpen },
-                onDrag = { place = BubblePlacement.dragged(place, it, area, bubblePx, marginPx) },
+                onDragStart = { dragStart = place },
+                onDrag = { place = BubblePlacement.dragged(dragStart, it, area, bubblePx, marginPx) },
                 onDragEnd = { BubblePrefs.savePlace(context, place) },
+                onOtherSide = {
+                    place = Offset(if (place.x < 0.5f) 1f else 0f, place.y)
+                    BubblePrefs.savePlace(context, place)
+                },
                 modifier = Modifier.layoutId("bubble"),
             )
         },
@@ -289,7 +311,8 @@ fun InputBubble(
                     "message" -> BubblePlacement.aboveOrBelow(at, size, full, side.toFloat(), margin)
                     else -> at
                 }
-                item.place(corner.x.roundToInt(), corner.y.roundToInt())
+                // Where there is no room beside the bubble, the menu lies over it.
+                item.place(corner.x.roundToInt(), corner.y.roundToInt(), zIndex = if (id == "menu") 1f else 0f)
             }
         }
     }
@@ -305,8 +328,11 @@ private fun Bubble(
     rmsDb: Float,
     onTap: () -> Unit,
     onMenu: () -> Unit,
+    onDragStart: () -> Unit,
+    /** Gets the whole way from the start of the drag in px. */
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
+    onOtherSide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val s = LocalAppStrings.current
@@ -323,6 +349,7 @@ private fun Bubble(
         else -> CyberPalette.NeonCyan
     }
     val holder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDrag by rememberUpdatedState(onDrag)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
 
@@ -335,23 +362,26 @@ private fun Bubble(
             .pointerInput(Unit) {
                 // The bubble moves under the finger, so the way is measured on the screen, not in the bubble.
                 fun onScreen(position: Offset) = holder[0]?.takeIf { it.isAttached }?.localToRoot(position)
-                var last: Offset? = null
+                var start: Offset? = null
                 detectDragGestures(
-                    onDragStart = { last = onScreen(it) },
+                    onDragStart = {
+                        start = onScreen(it)
+                        currentOnDragStart()
+                    },
                     onDragEnd = { currentOnDragEnd() },
                     onDragCancel = { currentOnDragEnd() },
                 ) { change, _ ->
                     change.consume()
+                    val from = start
                     val now = onScreen(change.position)
-                    val before = last
-                    if (now != null && before != null) currentOnDrag(now - before)
-                    last = now
+                    if (from != null && now != null) currentOnDrag(now - from)
                 }
             },
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.BottomEnd)
+                .size(BUTTON)
                 .shadow(8.dp, CircleShape)
                 .clip(CircleShape)
                 .background(CyberPalette.PanelElevated)
@@ -360,7 +390,8 @@ private fun Bubble(
                     onLongClickLabel = s.bubbleMenuCd,
                     onLongClick = onMenu,
                     onClick = onTap,
-                ),
+                )
+                .semantics { customActions = listOf(CustomAccessibilityAction(s.bubbleMoveCd) { onOtherSide(); true }) },
             contentAlignment = Alignment.Center,
         ) {
             BubbleGlow(color) { if (isListening) level else pulse }
@@ -384,9 +415,9 @@ private fun Bubble(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .size(MORE)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(CircleShape)
                     .clickable(onClick = onMenu),
-                contentAlignment = Alignment.TopStart,
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreHoriz,

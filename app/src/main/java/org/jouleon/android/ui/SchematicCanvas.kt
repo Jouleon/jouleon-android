@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -233,7 +234,10 @@ fun SchematicCanvas(
     var headerHeightPx by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val topReserve = headerHeightPx + with(density) { 12.dp.toPx() }
-    val bottomReserve = with(density) { (if (isDrawMode) 34.dp else 8.dp).toPx() }
+    // Height of the highest tool hint so far, so that the sheet does not jump with each tool.
+    var hintHeightPx by remember { mutableFloatStateOf(0f) }
+    val hintBottom = with(density) { max(22.dp.toPx(), hintHeightPx).toDp() + 12.dp }
+    val bottomReserve = with(density) { (if (isDrawMode) hintBottom else 8.dp).toPx() }
 
     Box(
         modifier = modifier
@@ -699,7 +703,7 @@ fun SchematicCanvas(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = if (isDrawMode) 36.dp else 12.dp),
+                    .padding(start = 12.dp, bottom = if (isDrawMode) hintBottom else 12.dp),
                 icon = Icons.Rounded.CenterFocusStrong,
                 description = s.btnResetViewCd,
             )
@@ -728,6 +732,7 @@ fun SchematicCanvas(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 6.dp, start = 12.dp, end = 12.dp)
+                    .onSizeChanged { hintHeightPx = max(hintHeightPx, it.height.toFloat()) }
                     .clip(RoundedCornerShape(8.dp))
                     .background(CyberPalette.PanelElevated.copy(alpha = 0.90f))
                     .border(1.dp, CyberPalette.NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))

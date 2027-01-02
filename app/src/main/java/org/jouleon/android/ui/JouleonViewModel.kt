@@ -64,7 +64,7 @@ data class CockpitUiState(
     val commandInput: String = "",
     val lastTranscript: String = "",
     val feedbackMessage: String = AppStrings.forLanguage(AppLanguage.fromSystem()).initialFeedback,
-    /** Goes up when the same message has to be shown again, e.g. after a second refused edit. */
+    /** Goes up with each new message, also when its text is the same as before. */
     val feedbackCount: Int = 0,
     val isProcessingVoice: Boolean = false,
     val isSimulating: Boolean = false,
@@ -125,6 +125,9 @@ data class CockpitUiState(
             .distinct()
 }
 
+/** Marks the circuit that is loaded at the start of the app. */
+private const val BOOT = "BOOT"
+
 class JouleonViewModel : ViewModel() {
     private val nanoParser = GeminiNanoParser()
     private val photoImporter = PhotoSchematicImporter()
@@ -154,13 +157,14 @@ class JouleonViewModel : ViewModel() {
                 if (JouleonNative.isLoaded) {
                     applyVoiceCommand(
                         VoiceCommand.LoadTemplate("rc_lowpass", paramA = 1_000.0),
-                        engineLabel = "BOOT",
+                        engineLabel = BOOT,
                     )
                 }
             } catch (t: Throwable) {
                 _uiState.update {
                     it.copy(
                         isSimulating = false,
+                        feedbackCount = it.feedbackCount + 1,
                         feedbackMessage = "Startup error: ${t.message ?: t::class.simpleName}",
                     )
                 }
@@ -235,6 +239,7 @@ class JouleonViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isProcessingVoice = false,
+                        feedbackCount = it.feedbackCount + 1,
                         feedbackMessage = "Befehlsfehler: ${t.message ?: t::class.simpleName}",
                     )
                 }
@@ -259,6 +264,11 @@ class JouleonViewModel : ViewModel() {
         }
     }
 
+    /** Shows why the speech input failed, in the same place as every other answer. */
+    fun onSpeechError(message: String) {
+        _uiState.update { it.copy(feedbackCount = it.feedbackCount + 1, feedbackMessage = message) }
+    }
+
     fun onProbeSelected(target: String) {
         _uiState.update { st ->
             val vLabel = "V($target)"
@@ -276,7 +286,6 @@ class JouleonViewModel : ViewModel() {
             st.copy(
                 probedTarget = target,
                 enabledTraces = nextTraces,
-                feedbackMessage = "Probing $target",
             )
         }
     }
@@ -286,6 +295,7 @@ class JouleonViewModel : ViewModel() {
         _uiState.update { st ->
             st.copy(
                 language = language,
+                feedbackCount = if (announce) st.feedbackCount + 1 else st.feedbackCount,
                 feedbackMessage = if (announce) {
                     if (language == AppLanguage.EN) "Language: English (Speech: en-US)" else "Sprache: Deutsch (Spracheingabe: de-DE)"
                 } else {
@@ -308,12 +318,14 @@ class JouleonViewModel : ViewModel() {
                     customPlacements = placements,
                     customWires = wires,
                     viewportMode = if (st.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else st.viewportMode,
+                    feedbackCount = st.feedbackCount + 1,
                     feedbackMessage = s.drawModeActive(st.selectedTool.hint(isEn)),
                 )
             } else {
                 st.copy(
                     isDrawMode = entering,
                     viewportMode = if (entering && st.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else st.viewportMode,
+                    feedbackCount = st.feedbackCount + 1,
                     feedbackMessage = if (entering) {
                         s.drawModeActive(st.selectedTool.hint(isEn))
                     } else {
@@ -341,6 +353,7 @@ class JouleonViewModel : ViewModel() {
                 isDrawMode = true,
                 selectedTool = DrawTool.VOLTAGE_SOURCE,
                 viewportMode = if (it.viewportMode == ViewportMode.PLOT) ViewportMode.SPLIT else it.viewportMode,
+                feedbackCount = it.feedbackCount + 1,
                 feedbackMessage = s.newEmptyFeedback,
             )
         }
@@ -384,8 +397,8 @@ class JouleonViewModel : ViewModel() {
                     customPlacements = result.placements,
                     customWires = result.wires,
                     probedTarget = result.touchedComponentId ?: it.probedTarget,
-                    feedbackMessage = "[TOUCH] ${result.message}",
                     feedbackCount = it.feedbackCount + 1,
+                    feedbackMessage = "[TOUCH] ${result.message}",
                 )
             }
             if (!result.refused) simulateIfReady(result.circuit, st.analysis)
@@ -425,12 +438,13 @@ class JouleonViewModel : ViewModel() {
                                 circuit = res.circuit,
                                 customPlacements = res.placements,
                                 customWires = res.wires,
+                                feedbackCount = it.feedbackCount + 1,
                                 feedbackMessage = "[TOUCH] ${res.message}",
                             )
                         }
                         simulateIfReady(res.circuit, st.analysis)
                     } else {
-                        _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${res.message}", feedbackCount = it.feedbackCount + 1) }
+                        _uiState.update { it.copy(feedbackCount = it.feedbackCount + 1, feedbackMessage = "[TOUCH] ${res.message}") }
                     }
                 }
             }
@@ -463,7 +477,7 @@ class JouleonViewModel : ViewModel() {
                 rawDelta = rawDelta,
             )
             if (result.refused) {
-                if (result.message != compId) _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}", feedbackCount = it.feedbackCount + 1) }
+                if (result.message != compId) _uiState.update { it.copy(feedbackCount = it.feedbackCount + 1, feedbackMessage = "[TOUCH] ${result.message}") }
                 return@launch
             }
             pushUndoSnapshot(st)
@@ -473,6 +487,7 @@ class JouleonViewModel : ViewModel() {
                     customPlacements = result.placements,
                     customWires = result.wires,
                     probedTarget = result.touchedComponentId ?: it.probedTarget,
+                    feedbackCount = it.feedbackCount + 1,
                     feedbackMessage = "[TOUCH] ${result.message}",
                 )
             }
@@ -501,6 +516,7 @@ class JouleonViewModel : ViewModel() {
                     customWires = nextWires,
                     editingComponent = null,
                     probedTarget = updated.id,
+                    feedbackCount = it.feedbackCount + 1,
                     feedbackMessage = "${updated.id} → ${SiFormat.formatComponentValue(updated.kind)} (${updated.nodeA}–${updated.nodeB})",
                 )
             }
@@ -516,7 +532,7 @@ class JouleonViewModel : ViewModel() {
         val (basePlacements, baseWires) = TouchSchematicEngine.snapshotPlacements(scene)
         val result = TouchSchematicEngine.rotateComponent(st.circuit, scene, basePlacements, baseWires, comp.id)
         if (result.refused) {
-            _uiState.update { it.copy(feedbackMessage = "[TOUCH] ${result.message}", feedbackCount = it.feedbackCount + 1) }
+            _uiState.update { it.copy(feedbackCount = it.feedbackCount + 1, feedbackMessage = "[TOUCH] ${result.message}") }
             return
         }
         pushUndoSnapshot(st)
@@ -528,6 +544,7 @@ class JouleonViewModel : ViewModel() {
                 // The dialog stays open: it must not write back the net names from before the turn.
                 editingComponent = result.circuit.components.find { c -> c.id == comp.id },
                 // Nets that were joined by the turn are named in the message.
+                feedbackCount = it.feedbackCount + 1,
                 feedbackMessage = if (result.circuit != st.circuit) "[TOUCH] ${result.message}" else s.componentRotated(comp.id),
             )
         }
@@ -562,6 +579,7 @@ class JouleonViewModel : ViewModel() {
                     circuit = res.circuit,
                     customPlacements = res.placements,
                     customWires = res.wires,
+                    feedbackCount = it.feedbackCount + 1,
                     feedbackMessage = s.componentDeleted(compId),
                 )
             }
@@ -590,6 +608,7 @@ class JouleonViewModel : ViewModel() {
             _uiState.update {
                 it.copy(
                     simulation = null,
+                    feedbackCount = it.feedbackCount + 1,
                     feedbackMessage = "${it.feedbackMessage} · $hint",
                 )
             }
@@ -621,7 +640,7 @@ class JouleonViewModel : ViewModel() {
 
     fun onPhotoSelected(bitmap: Bitmap) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isProcessingVoice = true, feedbackMessage = "Inspecting photo on-device…") }
+            _uiState.update { it.copy(isProcessingVoice = true, feedbackCount = it.feedbackCount + 1, feedbackMessage = "Inspecting photo on-device…") }
             val result = withContext(Dispatchers.Default) {
                 photoImporter.inspectSketch(bitmap)
             }
@@ -631,6 +650,7 @@ class JouleonViewModel : ViewModel() {
                         isProcessingVoice = false,
                         photoDraft = result.draft,
                         photoDialogMessage = null,
+                        feedbackCount = it.feedbackCount + 1,
                         feedbackMessage = "Photo draft: ${result.draft.components.size} parts detected",
                     )
                 }
@@ -639,6 +659,7 @@ class JouleonViewModel : ViewModel() {
                         isProcessingVoice = false,
                         photoDraft = null,
                         photoDialogMessage = result.reason,
+                        feedbackCount = it.feedbackCount + 1,
                         feedbackMessage = result.reason,
                     )
                 }
@@ -708,7 +729,9 @@ class JouleonViewModel : ViewModel() {
                 showLossesPanel = if (outcome.showLosses) true else if (outcome.circuitChanged) false else st.showLossesPanel,
                 showHelpDialog = if (outcome.showHelp) true else st.showHelpDialog,
                 junctionTempC = outcome.junctionTempC ?: st.junctionTempC,
-                feedbackMessage = "[$engineLabel] ${outcome.message}",
+                // The circuit at the start of the app is no answer: the hint how to begin stays.
+                feedbackMessage = if (engineLabel == BOOT) st.feedbackMessage else "[$engineLabel] ${outcome.message}",
+                feedbackCount = if (engineLabel == BOOT) st.feedbackCount else st.feedbackCount + 1,
             )
         }
 
