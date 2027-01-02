@@ -408,6 +408,18 @@ fn build_buck_thermal(
             node_c: None,
             node_d: None,
         });
+        // Generic heat capacities of the chips: without them the start-up current heats the junctions
+        // at once.
+        for (id, node) in [("CTH2", "Q1"), ("CTH3", "D1")] {
+            c.components.push(ComponentSpec {
+                id: id.into(),
+                kind: ComponentKind::ThermalCapacitor { c_th: 0.01 },
+                node_a: node.into(),
+                node_b: "TAMB".into(),
+                node_c: None,
+                node_d: None,
+            });
+        }
         c.components.push(ComponentSpec {
             id: "TA1".into(),
             kind: ComponentKind::ThermalAmbient { t_amb_c: 40.0 },

@@ -123,6 +123,14 @@ class JouleonJniIntegrationTest {
         assertTrue("Q1 T_j (${q1.tJC}) must exceed ambient 40 C", q1.tJC > 40.0)
         assertTrue("D1 T_j (${d1.tJC}) must exceed ambient 40 C", d1.tJC > 40.0)
         assertTrue("HS node temperature must be reported", losses.thermalNodes.any { it.name == "HS" && it.value > 40.0 })
+
+        val tr = requireNotNull(sim.transient)
+        assertEquals(setOf("T(Q1)", "T(D1)", "T(HS)"), tr.thermalTraces.map { it.label }.toSet())
+        assertTrue("Volts and temperatures in one run", tr.nodeVoltages.isNotEmpty())
+        val heating = requireNotNull(tr.heatingOnly())
+        assertTrue("Heating has its own, longer time", heating.tStop > 1.0 && heating.nodeVoltages.isEmpty())
+        val hs = heating.thermalTraces.first { it.label == "T(HS)" }
+        assertEquals("Heating starts at ambient", 40.0, hs.values.first(), 1e-6)
     }
 
     @Test

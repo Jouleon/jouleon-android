@@ -91,6 +91,11 @@ fun SignalPlotter(
 ) {
     val s = LocalAppStrings.current
     val losses = simulation?.transient?.semiconductorLosses
+    var heatingView by remember { mutableStateOf(false) }
+    val heating = remember(simulation) { simulation?.transient?.heatingOnly() }
+    // What the time plot shows: the run, or the heating of its thermal network from ambient.
+    val transient = heating?.takeIf { heatingView } ?: simulation?.transient
+    val thermalOnly = transient != null && transient.nodeVoltages.isEmpty() && transient.thermalTraces.isNotEmpty()
     val articles = calculationArticles(simulation, showLossesPanel)
 
     Column(
@@ -109,15 +114,13 @@ fun SignalPlotter(
                 Text(
                     text = when {
                         showLossesPanel && losses != null -> s.plotHeaderLosses
-                        simulation?.transient?.thermalTraces?.isNotEmpty() == true &&
-                            simulation.transient.nodeVoltages.isEmpty() -> s.plotHeaderThermal
+                        thermalOnly -> s.plotHeaderThermal
                         simulation?.transient?.controlActive == true -> s.plotHeaderPiActive
                         isPlotFullscreen -> s.plotHeaderFullscreen
                         else -> s.plotHeaderSignal
                     },
                     color = when {
-                        simulation?.transient?.thermalTraces?.isNotEmpty() == true &&
-                            simulation.transient.nodeVoltages.isEmpty() -> CyberPalette.PlasmaAmber
+                        thermalOnly -> CyberPalette.PlasmaAmber
                         simulation?.transient?.controlActive == true && !showLossesPanel -> CyberPalette.MatrixEmerald
                         else -> CyberPalette.NeonCyan
                     },
@@ -228,13 +231,15 @@ fun SignalPlotter(
                     EmptyPlotPlaceholder(s.noSemiconductorsMsg)
                 }
             }
-            simulation.transient != null -> TransientOscilloscope(
-                output = simulation.transient,
+            transient != null -> TransientOscilloscope(
+                output = transient,
                 enabledTraces = enabledTraces,
                 onToggleTrace = onToggleTrace,
-                diagnosticsTag = simulation.diagnostics?.let {
+                diagnosticsTag = simulation.diagnostics?.takeIf { transient !== heating }?.let {
                     "${it.steps} STEPS · ${it.events} EV"
                 }.orEmpty(),
+                heatingView = heatingView.takeIf { heating != null },
+                onHeatingView = { heatingView = it },
             )
             simulation.ac != null -> AcBodePlotter(
                 output = simulation.ac,
@@ -515,7 +520,10 @@ private fun ColumnScope.TransientOscilloscope(
     enabledTraces: Set<String>,
     onToggleTrace: (String) -> Unit,
     diagnosticsTag: String,
+    heatingView: Boolean?,
+    onHeatingView: (Boolean) -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     val allSeries = remember(output) {
         output.nodeVoltages + output.elementCurrents + output.controlSignals + output.thermalTraces
     }
@@ -551,6 +559,11 @@ private fun ColumnScope.TransientOscilloscope(
             style = MaterialTheme.typography.labelMedium,
             fontSize = 10.sp,
         )
+        // Time scale: the run, or the heating from ambient, which takes far longer
+        if (heatingView != null) {
+            TracePill(strings.plotRun, CyberPalette.PlasmaAmber, !heatingView) { onHeatingView(false) }
+            TracePill(strings.plotHeating, CyberPalette.PlasmaAmber, heatingView) { onHeatingView(true) }
+        }
         allSeries.forEachIndexed { idx, s ->
             val color = colors[s.label] ?: traceColor(idx)
             val active = activeSeries.any { it.label == s.label }
@@ -558,7 +571,8 @@ private fun ColumnScope.TransientOscilloscope(
                 label = s.label,
                 color = color,
                 active = active,
-                onClick = { onToggleTrace(s.label) },
+                // The last signal stays; without it the plot would choose some of its own.
+                onClick = { if (!active || activeSeries.size > 1) onToggleTrace(s.label) },
             )
         }
         if (diagnosticsTag.isNotEmpty()) {
@@ -570,6 +584,18 @@ private fun ColumnScope.TransientOscilloscope(
                 fontSize = 10.sp,
             )
         }
+    }
+
+    output.thermalError?.let { reason ->
+        Text(
+            text = "⚠ ${strings.noTemperaturesPrefix} $reason",
+            color = CyberPalette.NeonMagenta,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 10.sp,
+            maxLines = 3,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 
     Spacer(Modifier.height(6.dp))

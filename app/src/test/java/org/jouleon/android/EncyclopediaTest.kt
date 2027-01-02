@@ -139,6 +139,11 @@ class EncyclopediaTest {
                 false,
             ),
         )
+        // A circuit with temperatures in the plot: the article of the app explains both views.
+        assertEquals(
+            listOf("transient", "android-losses", "temperature-course", "kernel-circuit"),
+            calculationArticles(transient(heat = true, losses = losses), false),
+        )
         assertEquals(emptyList<String>(), calculationArticles(null, false))
         assertEquals(emptyList<String>(), calculationArticles(SimulationResponse(ok = false, error = "x"), false))
     }

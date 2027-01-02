@@ -149,6 +149,57 @@ class TouchEditorMoveTest {
     }
 
     @Test
+    fun theLayoutOfATemplateJoinsNoTwoNets() {
+        for (name in templates) assertEquals(name, emptySet<Pair<String, String>>(), sheet(name).pairs().second)
+    }
+
+    /** A thermal part moved a little must neither be refused nor join a net whose line it comes near. */
+    @Test
+    fun aSmallMoveOfAThermalPartLeavesTheNetsAlone() {
+        fun rth(id: String, a: String, b: String) = ComponentSpec(id, ComponentKind.ThermalResistor(1.0), a, b)
+        fun cth(id: String, a: String) = ComponentSpec(id, ComponentKind.ThermalCapacitor(1.0), a, "TAMB")
+        val circuits = templates.map(::template) + listOf(
+            CircuitSpec(
+                "cauer",
+                listOf(
+                    ComponentSpec("Q1", ComponentKind.Mosfet(fSw = 50e3, duty = 0.5), "IN", "SW"),
+                    rth("RTH1", "Q1", "C"), cth("CTH1", "Q1"), rth("RTH2", "C", "HS"),
+                    cth("CTH2", "C"), rth("RTH3", "HS", "TAMB"),
+                ),
+            ),
+            CircuitSpec(
+                "three lanes",
+                listOf(rth("RTH1", "A", "B"), rth("RTH2", "C", "A"), rth("RTH3", "B", "C"), rth("RTH4", "A", "D"), rth("RTH5", "D", "TAMB")),
+            ),
+        )
+        val broken = mutableListOf<String>()
+        for (circuit in circuits) {
+            val (placements, wires) = TouchSchematicEngine.snapshotPlacements(SchematicLayout.layout(circuit))
+            val start = Sheet(circuit, placements, wires)
+            for (part in circuit.components.filter { it.kind.isThermal() }) {
+                for (dy in listOf(-80f, -40f, 40f, 80f)) {
+                    val moved = start.move(part.id, 0f, dy)
+                    if (moved.refused || moved.circuit != circuit) broken += "${circuit.name} ${part.id} $dy: ${moved.message}"
+                }
+            }
+        }
+        assertTrue("${broken.size} moves:\n" + broken.joinToString("\n"), broken.isEmpty())
+    }
+
+    @Test
+    fun aBranchOfAThermalNetHasADotAndACrossingHasNone() {
+        val circuit = template("thermal_rc")
+        val auto = SchematicLayout.layout(circuit)
+        val (placements, wires) = TouchSchematicEngine.snapshotPlacements(auto)
+        for (scene in listOf(auto, SchematicLayout.layout(circuit, placements, wires))) {
+            // HS and TAMB each join three parts in the first row: one branch each.
+            assertEquals(2, scene.junctions.size)
+            val rth = scene.components.first { it.spec.id == "RTH1" }
+            assertEquals(setOf(rth.pinA.x, rth.pinB.x), scene.junctions.map { it.x }.toSet())
+        }
+    }
+
+    @Test
     fun movingAPartOffATouchingPinDrawsTheConnection() {
         val circuit = CircuitSpec(
             "t",
